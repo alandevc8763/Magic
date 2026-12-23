@@ -13,6 +13,7 @@ struct RepoView: View {
         } detail: {
             VStack(spacing: 0) {
                 if let operation = store.operation { OperationBanner(store: store, operation: operation) }
+                if !store.remoteNews.isEmpty { RemoteNewsBanner(store: store) }
                 switch store.section {
                 case .changes: ChangesView(store: store)
                 case .history: HistoryView(store: store)
@@ -58,14 +59,14 @@ struct RepoView: View {
             if let busy = store.busy {
                 HStack(spacing: 6) { ProgressView().controlSize(.small); Text(busy).font(.callout).foregroundStyle(.secondary) }
             }
-            Button { store.perform(L("Fetch")) { try await $0.fetch() } } label: { Label("Fetch", systemImage: "arrow.triangle.2.circlepath") }
+            Button { store.fetch() } label: { Label("Fetch", systemImage: "arrow.triangle.2.circlepath") }
                 .help("Fetch from all remotes").disabled(store.busy != nil || store.remotes.isEmpty)
             Menu {
                 ForEach(Preferences.PullMode.allCases, id: \.self) { mode in
-                    Button(mode.title) { store.perform(L("Pull")) { try await $0.pull(mode.core) } }
+                    Button(mode.title) { store.pull(mode) }
                 }
             } label: { Label("Pull", systemImage: "arrow.down.circle") } primaryAction: {
-                store.perform(L("Pull")) { [mode = pullMode.core] in try await $0.pull(mode) }
+                store.pull(pullMode)
             }
             .help("Pull: \(pullMode.title)").disabled(store.busy != nil || store.status.upstream == nil)
             Button { store.push() } label: { Label("Push…", systemImage: "arrow.up.circle") }

@@ -15,7 +15,7 @@ struct PreferencesView: View {
 private struct GeneralPreferences: View {
     @AppStorage(Preferences.Key.historyLimit) private var historyLimit = Preferences.defaultHistoryLimit
     @AppStorage(Preferences.Key.pullMode) private var pullMode = Preferences.PullMode.fastForward
-    @AppStorage(Preferences.Key.fetchMinutes) private var fetchMinutes = 0
+    @AppStorage(Preferences.Key.fetchMinutes) private var fetchMinutes = Preferences.defaultFetchMinutes
     @AppStorage(Preferences.Key.diffFontSize) private var diffFontSize = Preferences.defaultDiffFontSize
 
     @State private var language = AppLanguage.current

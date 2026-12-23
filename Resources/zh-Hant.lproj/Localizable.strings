@@ -1,4 +1,5 @@
 /* The keys are the English texts in the sources. "make strings" reports missing and unused ones. */
+"%@ (new branch)" = "%@（新分支）";
 "%@ (new)" = "%@（新）";
 "%@ could not be opened." = "無法開啟 %@。";
 "%@ failed" = "%@失敗";
@@ -190,6 +191,7 @@
 "Modified" = "修改";
 "Name" = "名稱";
 "New branch name" = "新分支名稱";
+"New on the remote: %@" = "遠端有新內容：%@";
 "No differences" = "沒有差異";
 "No plugins yet" = "還沒有外掛";
 "No project matches" = "沒有符合的專案";
@@ -274,6 +276,7 @@
 "Show in Finder" = "在 Finder 中顯示";
 "Show in History" = "在歷史圖中顯示";
 "Show Projects" = "顯示專案";
+"Show" = "顯示";
 "Showing the first %lld" = "只顯示前 %lld 個";
 "Some of these commits are already pushed. Rewriting them requires a force push and affects everybody using this branch." = "其中有已經推送的提交。改寫後需要強制推送，會影響其他使用這個分支的人。";
 "Something Went Wrong" = "無法完成";

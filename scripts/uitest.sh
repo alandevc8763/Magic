@@ -15,8 +15,11 @@ pictures=$(cd "$pictures" && pwd)
 export GIT_ALLOW_PROTOCOL=file
 scripts/demo-repo.py "$work"
 
+# Off, as the test decides when to fetch. UITEST_ONLY=timer waits for the app to do it with the default setting.
+fetch="-fetchMinutes 0"
+[[ ${UITEST_ONLY:-} == timer ]] && fetch=
 status=0
-"$app" "$work/aurora" "$pictures" -AppleLanguages "($language)" -ApplePersistenceIgnoreState YES > "$work/log" 2>&1 &
+"$app" "$work/aurora" "$pictures" -AppleLanguages "($language)" -ApplePersistenceIgnoreState YES $fetch > "$work/log" 2>&1 &
 pid=$!
 ( sleep 100; kill "$pid" 2>/dev/null ) &
 watchdog=$!

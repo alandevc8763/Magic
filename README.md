@@ -84,6 +84,10 @@ Press ⇧⌘O and type a part of a path. In blame, step back to the version befo
 | ⇧⌘N | Clone |
 | ⌘R | Refresh |
 
+## Keeping Up with the Remote
+
+Magic fetches from the remotes of open repositories every 15 minutes, and tells you about new commits and branches at the top of the window. It never merges anything by itself. Remote branches which have been deleted on the server disappear from the sidebar, your local branches stay. Change the interval or turn it off in **Settings > General**.
+
 ## Safe by Default
 
 - Magic asks before it discards changes, deletes a branch or a stash, or aborts a merge

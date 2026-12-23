@@ -309,6 +309,69 @@ func write(_ text: String, _ url: URL) throws { try Data(text.utf8).write(to: ur
     _ = git
 }
 
+@MainActor func fetching() async throws {
+    let (repo, git, url) = try await makeRepository("fetch 擷取")
+    func commit(_ name: String, in folder: URL) async throws {
+        try write(name, folder.appendingPathComponent(name))
+        let git = GitRunner(directory: folder)
+        try await git.run(["add", "."])
+        try await git.run(["-c", "user.name=Mei", "-c", "user.email=mei@example.com", "commit", "--quiet", "-m", name])
+    }
+    try await commit("1", in: url)
+    let server = temporary.appendingPathComponent("fetch-server.git"), other = temporary.appendingPathComponent("fetch-other")
+    try await git.run(["init", "--bare", "--quiet", "--initial-branch=main", server.path])
+    try await git.run(["remote", "add", "origin", server.path])
+    try await git.run(["push", "--quiet", "--set-upstream", "origin", "main"])
+    try await git.run(["push", "--quiet", "origin", "main:old"])
+    try await git.run(["branch", "mine", "main"])
+    try await git.run(["branch", "--set-upstream-to=origin/old", "mine"])
+    try await git.run(["tag", "local-tag"])
+    var changes = try await repo.fetch(asking: false)
+    equal(changes, [], "nothing new")
+
+    // Somebody else pushes two commits and a branch, and deletes another one.
+    try await git.run(["clone", "--quiet", server.path, other.path])
+    let there = GitRunner(directory: other)
+    try await commit("2", in: other)
+    try await commit("3", in: other)
+    try await there.run(["push", "--quiet", "origin", "main", "main:topic/新"])
+    try await there.run(["push", "--quiet", "origin", "--delete", "old"])
+    changes = try await repo.fetch(asking: false)
+    equal(changes.map { "\($0.name) \($0.newCommits) \($0.isNewBranch)" }, ["origin/main 2 false", "origin/topic/新 0 true"], "new commits and a new branch")
+    let names = try await repo.refs().map(\.fullName).sorted()
+    equal(names, ["refs/heads/main", "refs/heads/mine", "refs/remotes/origin/main", "refs/remotes/origin/topic/新", "refs/tags/local-tag"],
+          "only the remote branch is forgotten")
+    let status = try await repo.status()
+    equal([status.behind, status.unstaged.count, status.staged.count], [2, 0, 0], "nothing is merged")
+    changes = try await repo.fetch()
+    equal(changes, [], "reported once")
+
+    // Going back to an older commit brings nothing new.
+    try await there.run(["push", "--quiet", "--force", "origin", "HEAD~1:main"])
+    changes = try await repo.fetch()
+    equal(changes, [], "a branch set back has no new commits")
+
+    // One remote which cannot be reached.
+    try await git.run(["remote", "add", "gone", temporary.appendingPathComponent("missing.git").path])
+    do { try await repo.fetch(asking: false); check(false, "missing remote") } catch { check(true, "missing remote") }
+    try await there.run(["push", "--quiet", "origin", "main"])
+    changes = try await repo.fetch(asking: false)
+    equal(changes.map { "\($0.name) \($0.newCommits)" }, ["origin/main 1"], "the other remote is still reported")
+    try await git.run(["remote", "remove", "gone"])
+
+    // All branches of a remote are new the first time.
+    try await git.run(["remote", "add", "second", server.path])
+    changes = try await repo.fetch()
+    equal(changes, [], "a remote fetched for the first time is not reported")
+    try await git.run(["remote", "remove", "second"])
+
+    // A mirror is fetched into the local branches and tags, which must survive.
+    try await git.run(["config", "remote.origin.fetch", "+refs/tags/*:refs/tags/*"])
+    try await repo.fetch()
+    let tags = try await git.text(["tag"])
+    equal(tags, "local-tag", "local tags are not pruned")
+}
+
 @MainActor func pushing() async throws {
     equal(PushTarget(upstream: "a/b/c", remotes: ["a", "a/b"]), PushTarget(remote: "a/b", branch: "c"), "remote with a slash")
     let (repo, git, url) = try await makeRepository("push 推送")
@@ -733,6 +796,7 @@ do {
         group.addTask { try await updating() }
         group.addTask { try await everyday() }
         group.addTask { try await ignoring() }
+        group.addTask { try await fetching() }
         group.addTask { try await partialStaging("modified", old: base, new: changed) }
         group.addTask { try await partialStaging("crlf", old: base.replacingOccurrences(of: "\n", with: "\r\n"),
                                                  new: changed.replacingOccurrences(of: "\n", with: "\r\n")) }

@@ -18,11 +18,11 @@ struct RepoCommands: Commands {
             Button("History") { run { $0.section = .history } }.keyboardShortcut("2")
             Divider()
             Button("Refresh") { run { $0.refresh() } }.keyboardShortcut("r")
-            Button("Fetch") { run { $0.perform(L("Fetch")) { try await $0.fetch() } } }.keyboardShortcut("f", modifiers: [.command, .shift])
+            Button("Fetch") { run { $0.fetch() } }.keyboardShortcut("f", modifiers: [.command, .shift])
             Button("Pull") {
                 run { store in
                     guard store.status.upstream != nil else { return NSSound.beep() }
-                    store.perform(L("Pull")) { [mode = Preferences.pullMode.core] in try await $0.pull(mode) }
+                    store.pull(Preferences.pullMode)
                 }
             }
             .keyboardShortcut("l", modifiers: [.command, .shift])

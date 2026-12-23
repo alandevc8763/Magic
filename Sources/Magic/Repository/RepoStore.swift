@@ -34,6 +34,8 @@ final class RepoStore: ObservableObject {
     @Published private(set) var remotes: [String] = []
     @Published private(set) var submodules: [Submodule] = []
     @Published private(set) var worktrees: [Worktree] = []
+    /// New commits and branches brought by fetching, which have not been pulled or closed yet.
+    @Published var remoteNews: [RemoteBranchChange] = []
 
     @Published private(set) var rows: [HistoryRow] = []
     /// Lets the table notice a change without comparing the rows.
@@ -93,6 +95,7 @@ final class RepoStore: ObservableObject {
     private var historySignature: Int?
     private(set) var historyLimit = Preferences.historyLimit
     private var fetchTask: Task<Void, Never>?
+    private var backgroundFetch: Task<Void, Never>?
     private var topologyTask: Task<Void, Never>?
     private var amendedMessage: String?
     private var draftKey: String { "draft:" + repo.root.path }
@@ -108,15 +111,16 @@ final class RepoStore: ObservableObject {
         refresh()
         loadTopology()
         fetchTask = Task { [weak self] in
-            var minutes = 0
+            // The first time soon after opening, but not together with everything else.
+            var last = Date.distantPast
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
             while !Task.isCancelled {
+                let interval = Double(Preferences.fetchMinutes) * 60
+                if interval > 0, Date().timeIntervalSince(last) >= interval, let self, self.busy == nil, !self.remotes.isEmpty {
+                    last = Date()
+                    self.fetchInBackground()
+                }
                 try? await Task.sleep(nanoseconds: 60_000_000_000)
-                minutes += 1
-                let interval = Preferences.fetchMinutes
-                guard interval > 0, minutes >= interval, let self, self.busy == nil, !self.remotes.isEmpty else { continue }
-                minutes = 0
-                // Being offline is not worth an alert every few minutes.
-                try? await self.repo.fetch()
             }
         }
     }
@@ -166,6 +170,7 @@ final class RepoStore: ObservableObject {
                 refsByCommit = Dictionary(grouping: refs, by: \.target)
             }
             pruneSelection()
+            pruneNews()
             loadWorkingDiff()
 
             var hasher = Hasher()
@@ -372,12 +377,14 @@ final class RepoStore: ObservableObject {
     // MARK: Commands
 
     /// Runs one modifying command at a time; the message of git is shown if it fails.
-    func perform(_ title: String, _ action: @escaping @Sendable (GitRepository) async throws -> Void,
+    /// - Parameter usesRemote: Waits for a fetch in the background, as both would lock the same remote branches.
+    func perform(_ title: String, usesRemote: Bool = false, _ action: @escaping @Sendable (GitRepository) async throws -> Void,
                  then: (@MainActor () -> Void)? = nil) {
         guard busy == nil else { return }
         busy = title
         Self.runningCommands += 1
         Task {
+            if usesRemote { await backgroundFetch?.value }
             do {
                 try await action(repo)
                 then?()
@@ -389,6 +396,47 @@ final class RepoStore: ObservableObject {
             refresh()
             loadTopology()
         }
+    }
+
+    func fetch() {
+        perform(L("Fetch"), usesRemote: true) { repo in
+            let changes = try await repo.fetch()
+            await MainActor.run { self.report(changes) }
+        }
+    }
+
+    func pull(_ mode: Preferences.PullMode) {
+        perform(L("Pull"), usesRemote: true) { [mode = mode.core] in try await $0.pull(mode) }
+    }
+
+    func fetchInBackground() {
+        guard backgroundFetch == nil else { return }
+        backgroundFetch = Task {
+            // Being offline is not worth an alert every few minutes.
+            if let changes = try? await repo.fetch(asking: false) { report(changes) }
+            backgroundFetch = nil
+            refresh()
+        }
+    }
+
+    private func report(_ changes: [RemoteBranchChange]) {
+        guard !changes.isEmpty else { return }
+        var news = remoteNews
+        for var change in changes {
+            if let index = news.firstIndex(where: { $0.name == change.name }) {
+                change.newCommits += news[index].newCommits
+                change.isNewBranch = change.isNewBranch || news[index].isNewBranch
+                news[index] = change
+            } else { news.append(change) }
+        }
+        remoteNews = news
+    }
+
+    /// Removes what has been pulled meanwhile, or is gone from the remote.
+    private func pruneNews() {
+        let names = Set(refs.filter { $0.kind == .remote }.map(\.name))
+        let news = remoteNews.filter { names.contains($0.name) && !($0.name == status.upstream && status.behind == 0) }
+        if news != remoteNews { remoteNews = news }
     }
 
     /// Asks where to push the current branch to.

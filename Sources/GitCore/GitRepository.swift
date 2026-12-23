@@ -200,7 +200,6 @@ public struct GitRepository: Sendable {
     // MARK: Remotes
 
     public enum PullMode: Sendable { case fastForward, merge, rebase }
-    public func fetch() async throws { try await git.run(["fetch", "--all"]) }
     public func pull(_ mode: PullMode) async throws {
         let option: String
         switch mode {

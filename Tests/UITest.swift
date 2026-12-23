@@ -99,6 +99,11 @@ enum UITest {
             await shortcuts(store)
             return
         }
+        if ProcessInfo.processInfo.environment["UITEST_ONLY"].map({ ["remote", "timer"].contains($0) }) == true {
+            await wait("history") { store.rows.count > 50 && store.status.head != nil && store.busy == nil }
+            await remoteNews(store)
+            return
+        }
         if ProcessInfo.processInfo.environment["UITEST_ONLY"] == "everyday" {
             await wait("history") { store.rows.count > 50 && store.status.head != nil }
             await everyday(store)
@@ -227,6 +232,7 @@ enum UITest {
         await topology(store)
         await plugins(store)
         await everyday(store)
+        await remoteNews(store)
         await shortcuts(store)
         await windows(store)
         await projects(store)
@@ -382,6 +388,46 @@ enum UITest {
         await capture("13-plugin")
         store.pluginOutput = nil
         await wait("plugin output closed") { mainWindow?.attachedSheet == nil }
+    }
+
+    private static func remoteNews(_ store: RepoStore) async {
+        // Somebody else pushes to the remote.
+        let folder = store.repo.root.deletingLastPathComponent(), other = folder.appendingPathComponent("colleague")
+        do {
+            try await GitRunner(directory: folder).run(["clone", "--quiet", folder.appendingPathComponent("remote.git").path, other.path])
+            let git = GitRunner(directory: other)
+            // Also reached if the other tests have left the local branch elsewhere.
+            if let head = store.status.head { try await git.run(["fetch", "--quiet", store.repo.root.path, "\(head)"]); try await git.run(["reset", "--quiet", "--hard", "\(head)"]) }
+            for name in ["Snow", "Fog"] {
+                try Data(name.utf8).write(to: other.appendingPathComponent(name + ".txt"))
+                try await git.run(["add", "."])
+                try await git.run(["-c", "user.name=Lina", "-c", "user.email=lina@example.com", "commit", "--quiet", "-m", "Forecast for " + name.lowercased()])
+            }
+            try await store.repo.push(store.status.branch ?? "main", to: PushTarget(remote: "origin", branch: "main"), setUpstream: true, tags: false,
+                                      replacing: store.refs.first { $0.name == "origin/main" }?.target)
+            try await git.run(["push", "--quiet", "origin", "HEAD:refs/heads/main", "HEAD:refs/heads/feature/fog"])
+            try await git.run(["push", "--quiet", "origin", "--delete", "feature/widgets"])
+        } catch { check(false, "colleague: \(error.localizedDescription)"); return }
+        store.refresh()
+        await wait("upstream is set") { store.status.upstream == "origin/main" && store.status.ahead == 0 && store.status.behind == 0 }
+        check(store.refs.contains { $0.name == "origin/feature/widgets" }, "not fetched yet")
+
+        let usesTimer = ProcessInfo.processInfo.environment["UITEST_ONLY"] == "timer"
+        if usesTimer { check(Preferences.fetchMinutes == Preferences.defaultFetchMinutes, "on by default") } else {
+            store.fetchInBackground()
+            // Has to wait for the one in the background.
+            store.fetch()
+        }
+        await wait("news", seconds: usesTimer ? 70 : 8) { store.busy == nil && store.remoteNews.count == 2 && store.status.behind == 2 }
+        check(store.remoteNews.contains { $0.name == "origin/main" && $0.newCommits == 2 } && store.remoteNews.contains { $0.isNewBranch }, "commits and a branch: \(store.remoteNews)")
+        check(!store.refs.contains { $0.name == "origin/feature/widgets" }, "deleted remote branch is forgotten")
+        check(store.refs.contains { $0.fullName == "refs/heads/feature/widgets" }, "local branch stays")
+        check(store.error == nil, "no error")
+        await capture("30-remote-news")
+        store.pull(.fastForward)
+        await wait("pulled") { store.busy == nil && store.status.behind == 0 && !store.remoteNews.contains { $0.name == "origin/main" } }
+        store.remoteNews = []
+        check(usesTimer || Preferences.fetchMinutes == 0, "can be turned off")
     }
 
     /// Used instead of opening a real terminal.

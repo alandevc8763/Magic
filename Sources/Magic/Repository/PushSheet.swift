@@ -137,6 +137,6 @@ struct PushSheet: View {
         // Never an ordinary push in place of a forced one, nor the other way round.
         guard !forces || replacing != nil else { return }
         dismiss()
-        store.perform(L("Push")) { try await $0.push(branch, to: target, setUpstream: tracks, tags: tags, replacing: replacing) }
+        store.perform(L("Push"), usesRemote: true) { try await $0.push(branch, to: target, setUpstream: tracks, tags: tags, replacing: replacing) }
     }
 }

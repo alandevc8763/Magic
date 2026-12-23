@@ -49,10 +49,10 @@ struct RemoteSheet: View {
         guard let old = request.name else {
             store.perform(L("Add Remote"), { try await $0.addRemote(newName, url: newURL) }) {
                 // On its own, as the remote stays even if it cannot be reached. It starts when the first command has ended.
-                Task { store.perform(L("Fetch")) { try await $0.fetch(newName) } }
+                Task { store.perform(L("Fetch"), usesRemote: true) { try await $0.fetch(newName) } }
             }
             return
         }
-        store.perform(L("Edit Remote")) { try await $0.editRemote(old, newName: newName, url: changed ? newURL : nil) }
+        store.perform(L("Edit Remote"), usesRemote: true) { try await $0.editRemote(old, newName: newName, url: changed ? newURL : nil) }
     }
 }
