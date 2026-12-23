@@ -7,6 +7,7 @@ enum Preferences {
     enum Key {
         static let historyLimit = "historyLimit", pullMode = "pullMode", fetchMinutes = "fetchMinutes"
         static let diffFontSize = "diffFontSize", gitPath = "gitPath", enabledPlugins = "enabledPlugins"
+        static let updatesAutomatically = "updatesAutomatically"
     }
     static let defaultHistoryLimit = 100_000
     static let defaultDiffFontSize = 12.0
@@ -17,6 +18,8 @@ enum Preferences {
     /// 0 turns fetching in the background off.
     static var fetchMinutes: Int { store.integer(forKey: Key.fetchMinutes) }
     static var diffFontSize: Double { store.object(forKey: Key.diffFontSize) as? Double ?? defaultDiffFontSize }
+
+    static var updatesAutomatically: Bool { store.object(forKey: Key.updatesAutomatically) as? Bool ?? true }
 
     static func applyGitPath() {
         let path = store.string(forKey: Key.gitPath) ?? ""

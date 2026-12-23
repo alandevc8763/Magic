@@ -18,12 +18,13 @@
 
 ## Features
 
+- **All your projects**: Branch, changes and unpushed commits of each one in a list you can filter and pin
 - **History at a glance**: A colored graph of every branch, with search by subject, author or SHA
 - **Fast on big repositories**: The first commits show in about 0.1 s, even when 100,000 are loaded
 - **Precise commits**: Stage a file, a hunk or a single line, right next to the commit message
 - **File history and blame**: Follow a file across renames, and look behind any change
 - **Interactive rebase**: Drag to reorder, squash, reword or drop commits
-- **Everyday Git**: Branch, merge, cherry-pick, revert, stash, fetch, pull and push
+- **Everyday Git**: Branch, merge, cherry-pick, revert, stash, fetch, pull, and push to the remote and branch you choose
 - **Submodules and worktrees**: Their state is in the sidebar, next to your branches
 - **Your own tools**: Plugins put your scripts into the toolbar and the menus
 
@@ -35,7 +36,7 @@ Magic needs macOS 14 or newer and the Command Line Tools (`xcode-select --instal
 curl -fsSL https://raw.githubusercontent.com/alandevc8763/Magic/main/install.sh | bash
 ```
 
-Run the same command to update. To uninstall, move `Magic.app` to the Trash.
+Magic updates itself: it asks GitHub for a new version every few hours, downloads it in the background, and installs it when you click **Update** or quit. You can turn this off in **Settings > General**. To uninstall, move `Magic.app` to the Trash.
 
 <details>
 <summary><b>Options</b></summary>
@@ -73,6 +74,7 @@ Press ⇧⌘O and type a part of a path. In blame, step back to the version befo
 
 | Keys | Action |
 | --- | --- |
+| ⌘0 | Show all projects |
 | ⌘1, ⌘2 | Changes, History |
 | ⌘↩ | Commit |
 | ⇧⌘F, ⇧⌘L, ⇧⌘P | Fetch, Pull, Push |

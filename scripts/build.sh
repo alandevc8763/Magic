@@ -8,7 +8,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 target=${1:-app}
 modules=build/modules
-flags=(-swift-version 5 -O -target "$(uname -m)-apple-macos14.0")
+flags=(-swift-version 5 -O -target "${MAGIC_ARCH:-$(uname -m)}-apple-macos14.0")
 if [[ $target == strings ]]; then
     modules=build/strings
     rm -rf "$modules"

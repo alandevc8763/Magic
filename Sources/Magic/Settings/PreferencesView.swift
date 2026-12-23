@@ -45,6 +45,7 @@ private struct GeneralPreferences: View {
                 ForEach([5, 15, 30, 60], id: \.self) { Text("Every \($0) minutes").tag($0) }
             }
             Stepper("Diff font size: \(Int(diffFontSize))", value: $diffFontSize, in: 9...24)
+            Section { UpdatePreferences() }
         }
         .formStyle(.grouped)
     }

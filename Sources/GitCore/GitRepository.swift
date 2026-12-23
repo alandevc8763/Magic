@@ -87,9 +87,10 @@ public struct GitRepository: Sendable {
         try await git.text(["remote"]).split(separator: "\n").map(String.init)
     }
 
+    static let statusArguments = ["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all"]
+
     public func status() async throws -> WorkingStatus {
-        Parsers.status(try await git.run(
-            ["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all"], readOnly: true))
+        Parsers.status(try await git.run(Self.statusArguments, readOnly: true))
     }
 
     public func ongoingOperation() -> OngoingOperation? {
@@ -208,9 +209,5 @@ public struct GitRepository: Sendable {
         case .rebase: option = "--rebase"
         }
         try await git.run(["pull", "--no-edit", option])
-    }
-    public func push() async throws { try await git.run(["push"]) }
-    public func publish(branch: String, to remote: String) async throws {
-        try await git.run(["push", "--set-upstream", remote, branch])
     }
 }

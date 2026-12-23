@@ -18,6 +18,11 @@ enum UITest {
         // Further windows are opened by the test itself.
         guard !isRunning else { return }
         isRunning = true
+        guard CommandLine.arguments.count > 2 else {
+            // Opened again by the updater: scripts/updatetest.sh looks for this.
+            UserDefaults.standard.set(store.repo.root.path, forKey: "reopened")
+            return
+        }
         setvbuf(stdout, nil, _IONBF, 0)
         Task {
             await run(store)
@@ -72,6 +77,19 @@ enum UITest {
     private static func run(_ store: RepoStore) async {
         NSApp.activate(ignoringOtherApps: true)
         print("language: \(Bundle.main.preferredLocalizations.first ?? "none"), \(L("Commit History"))")
+        if CommandLine.arguments.contains("update") {
+            await wait("the update is downloaded", seconds: 20) { if case .ready = UpdateStore.shared.state { return true } else { return false } }
+            await capture("update")
+            store.perform("sleep") { _ in try await Task.sleep(nanoseconds: 500_000_000) }
+            check(RepoStore.runningCommands == 1, "a running command is noticed")
+            await wait("command finished") { RepoStore.runningCommands == 0 }
+            guard failures == 0 else { return }
+            print("relaunching")
+            if CommandLine.arguments.contains("quit") { NSApp.terminate(nil) } else { UpdateStore.shared.relaunch() }
+            try? await Task.sleep(nanoseconds: 10_000_000_000)
+            check(false, "quit")
+            return
+        }
         if CommandLine.arguments.contains("restore") {
             // Started again after a run was left with two tabs, or after this one: the number must not grow.
             await wait("tabs are restored") { (mainWindow?.tabbedWindows?.count ?? 0) >= 2 }
@@ -144,7 +162,29 @@ enum UITest {
         await wait("history shows the commit") { store.rows.first?.commit.subject == text }
         await wait("one commit ahead") { store.status.ahead == 1 }
         store.push()
-        await wait("pushed") { store.status.ahead == 0 && store.busy == nil }
+        await wait("push asks for the target") { mainWindow?.attachedSheet != nil }
+        check(store.pushRequest?.target == PushTarget(remote: "origin", branch: "main"), "the upstream is preselected")
+        await capture("20-push")
+        pressReturn()
+        await wait("pushed") { store.status.ahead == 0 && store.busy == nil && mainWindow?.attachedSheet == nil }
+
+        store.pushRequest = PushRequest(branch: "main", target: PushTarget(remote: "origin", branch: "feature/widgets"))
+        await wait("push into another branch") { mainWindow?.attachedSheet != nil }
+        await capture("21-push-other")
+        store.pushRequest = nil
+        await wait("push cancelled") { mainWindow?.attachedSheet == nil }
+        store.push()
+        await wait("push sheet again") { mainWindow?.attachedSheet != nil }
+        try? await Task.sleep(nanoseconds: 400_000_000)
+        check(choose("backup") != nil, "the remote is chosen in the menu")
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        check(choose(L("Other name…"))?.contains(L("\("main") (new)")) == true, "a new branch is offered on the other remote")
+        await capture("23-push-new-name")
+        check(choose(L("\("main") (new)")) != nil, "back to the suggested branch")
+        await capture("22-push-backup")
+        pressReturn()
+        await wait("pushed to the other remote") { store.refs.contains { $0.fullName == "refs/remotes/backup/main" } && store.busy == nil }
+        check(store.status.upstream == "origin/main", "upstream is unchanged")
 
         let outside = "outside-\(UUID().uuidString).txt"
         let file = store.repo.root.appendingPathComponent(outside)
@@ -160,6 +200,47 @@ enum UITest {
         await topology(store)
         await plugins(store)
         await windows(store)
+        await projects(store)
+    }
+
+    /// Opens the menus of the sheet until one has the item, and chooses it. Returns the titles of that menu.
+    private static func choose(_ title: String) -> [String]? {
+        var titles: [String]?
+        // macOS closes the menus of an app in the background, so two UI tests cannot run at the same time.
+        guard let content = mainWindow?.attachedSheet?.contentView else { return nil }
+        // Another app coming to the front closes the menu, too, hence more than one attempt.
+        for popup in (0..<3).flatMap({ _ in views(NSPopUpButton.self) }) where popup.isDescendant(of: content) && titles == nil {
+            // SwiftUI fills a menu only when it opens, and opening blocks until the menu is closed.
+            var menu: NSMenu?
+            let observer = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { note in
+                MainActor.assumeIsolated { menu = note.object as? NSMenu }
+            }
+            // Closing has no effect until the menu is really open, so it is repeated.
+            let timer = Timer(timeInterval: 0.2, repeats: true) { _ in
+                MainActor.assumeIsolated {
+                    guard let menu else { return }
+                    if titles == nil, let index = menu.items.firstIndex(where: { $0.title == title }) {
+                        titles = menu.items.map(\.title)
+                        menu.performActionForItem(at: index)
+                    }
+                    menu.cancelTracking()
+                }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            NSApp.activate(ignoringOtherApps: true)
+            popup.performClick(nil)
+            timer.invalidate()
+            NotificationCenter.default.removeObserver(observer)
+        }
+        return titles
+    }
+
+    private static func pressReturn() {
+        guard let sheet = mainWindow?.attachedSheet,
+              let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                           windowNumber: sheet.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
+                                           isARepeat: false, keyCode: 36) else { check(false, "sheet for Return"); return }
+        check(sheet.performKeyEquivalent(with: event), "Return presses the default button")
     }
 
     private static func files(_ store: RepoStore) async {
@@ -277,13 +358,64 @@ enum UITest {
         await wait("cloned with the form", seconds: 15) { finished == parent.appendingPathComponent("library").path }
         clone.close()
 
-        let welcome = host(RootView(path: .constant(nil)).frame(width: 900, height: 560), "Magic")
-        await capture("16-welcome", welcome)
-        welcome.close()
-
         NSApp.appearance = NSAppearance(named: .aqua)
         store.section = .history
-        await capture("17-light")
+        await capture("16-light")
+        NSApp.appearance = nil
+    }
+
+    private static func projects(_ store: RepoStore) async {
+        let list = ProjectList.shared
+        let parent = store.repo.root.deletingLastPathComponent()
+        check(list.recent.contains(store.repo.root.path), "an opened repository is in the list")
+        (list.recent + list.pinned).forEach(list.remove)
+        let welcome = host(RootView(path: .constant(nil)).frame(width: 900, height: 560), "Magic")
+        await capture("17-welcome", welcome)
+        welcome.close()
+
+        let paths = ["gone", "compass", "lantern", "harbor", "aurora"].map { parent.appendingPathComponent($0).path }
+        paths.forEach(list.add)
+        check(list.recent == paths.reversed(), "the latest project is first")
+        list.setPinned(paths[2], true)
+        func find(_ title: String, _ menu: NSMenu?) -> (NSMenu, Int)? {
+            for (index, item) in (menu?.items ?? []).enumerated() {
+                if item.title == title, item.submenu == nil, let menu { return (menu, index) }
+                if let found = find(title, item.submenu) { return found }
+            }
+            return nil
+        }
+        if let (menu, index) = find(L("Show Projects"), NSApp.mainMenu) { menu.performActionForItem(at: index) } else { check(false, "menu item") }
+        func window() -> NSWindow? { NSApp.windows.first { $0.isVisible && $0.title == L("Projects") } }
+        await wait("the list opens in its own window") { window() != nil }
+        await wait("the state of every project is read") { paths.allSatisfy { list.states[$0] != nil } }
+        func summary(_ path: String) -> [Int] {
+            guard case .ready(let summary) = list.states[path] else { return [] }
+            return [summary.changes, summary.ahead, summary.behind]
+        }
+        check(list.states[paths[0]] == .missing, "a missing folder")
+        check(summary(paths[1]) == [0, 0, 0] && summary(paths[2]) == [1, 0, 3] && summary(paths[3]) == [0, 2, 0], "changes, ahead and behind")
+        await capture("18-projects", window())
+        check(list.matches("DEVELOP").pinned == [paths[2]] && list.matches("DEVELOP").recent.isEmpty, "filter by branch")
+        check(list.matches("harb").recent == [paths[3]], "filter by name")
+
+        // Type a part of a name and press Return.
+        func field(_ view: NSView?) -> NSTextField? {
+            guard let view else { return nil }
+            if let field = view as? NSTextField, field.isEditable { return field }
+            return view.subviews.lazy.compactMap { field($0) }.first
+        }
+        guard let window = window(), let field = field(window.contentView) else { check(false, "filter field"); return }
+        window.makeFirstResponder(field)
+        field.currentEditor()?.insertText("harb")
+        await capture("19-filter", window)
+        field.currentEditor()?.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        await wait("Return opens the project in a tab") { mainWindow?.tabbedWindows?.contains { $0.title == "harbor" } == true }
+        await wait("the list is closed again") { !window.isVisible }
+        check(list.recent.first == paths[3], "the opened project moves to the top")
+        list.setPinned(paths[2], false)
+        check(list.pinned.isEmpty && list.recent.contains(paths[2]), "unpinned")
+        list.remove(paths[0])
+        check(!list.recent.contains(paths[0]), "removed from the list")
     }
 }
 #endif

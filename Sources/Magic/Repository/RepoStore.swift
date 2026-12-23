@@ -22,6 +22,8 @@ struct NamePrompt: Identifiable {
 /// State of one repository window.
 @MainActor
 final class RepoStore: ObservableObject {
+    /// Commands modifying a repository which are running in any window.
+    private(set) static var runningCommands = 0
     let repo: GitRepository
     @Published var section: Page = .history
     @Published private(set) var status = WorkingStatus()
@@ -69,6 +71,7 @@ final class RepoStore: ObservableObject {
     @Published var confirmation: Confirmation?
     @Published var prompt: NamePrompt?
     @Published var topologyPrompt: TwoFieldPrompt?
+    @Published var pushRequest: PushRequest?
     @Published var rebasePlan: RebasePlan?
     @Published var pluginOutput: PluginOutput?
     @Published var isFindingFile = false
@@ -358,6 +361,7 @@ final class RepoStore: ObservableObject {
                  then: (@MainActor () -> Void)? = nil) {
         guard busy == nil else { return }
         busy = title
+        Self.runningCommands += 1
         Task {
             do {
                 try await action(repo)
@@ -366,21 +370,25 @@ final class RepoStore: ObservableObject {
                 self.error = L("\(title) failed") + "\n\n" + error.localizedDescription
             }
             busy = nil
+            Self.runningCommands -= 1
             refresh()
             loadTopology()
         }
     }
 
+    /// Asks where to push the current branch to.
     func push() {
+        guard busy == nil, pushRequest == nil else { return }
         guard let branch = status.branch else { error = L("There is no current branch to push."); return }
-        if status.upstream != nil { perform(L("Push")) { try await $0.push() }; return }
-        guard let remote = remotes.first(where: { $0 == "origin" }) ?? remotes.first else {
-            error = L("This repository has no remote.")
-            return
-        }
-        confirmation = Confirmation(title: L("Publish branch?"), message: L("“\(branch)” has no upstream branch yet. It will be pushed to \(remote)/\(branch)."),
-                                    button: L("Publish")) { [self] in
-            perform(L("Push")) { try await $0.publish(branch: branch, to: remote) }
+        let upstream = status.upstream, remotes = remotes
+        Task {
+            do {
+                guard let target = try await repo.defaultPushTarget(of: branch, upstream: upstream, remotes: remotes) else {
+                    error = L("This repository has no remote.")
+                    return
+                }
+                pushRequest = PushRequest(branch: branch, target: target)
+            } catch { self.error = error.localizedDescription }
         }
     }
 

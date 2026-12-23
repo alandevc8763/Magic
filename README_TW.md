@@ -18,12 +18,13 @@
 
 ## 功能
 
+- **所有專案一覽**：每個專案的分支、變更與未推送的提交都在清單上，可以篩選和釘選
 - **一眼看懂歷史**：所有分支的彩色圖，可用主旨、作者或 SHA 搜尋
 - **大型 repo 也快**：即使載入 10 萬筆提交，約 0.1 秒就看到第一批
 - **精準提交**：暫存整個檔案、一個區塊或單獨一行，旁邊就是提交訊息
 - **檔案歷史與 Blame**：跨改名追蹤檔案，並查看每次變更之前的樣子
 - **互動式 Rebase**：拖曳調整順序，合併、改訊息或刪除提交
-- **日常 Git 操作**：分支、合併、Cherry-pick、Revert、Stash、擷取、拉取、推送
+- **日常 Git 操作**：分支、合併、Cherry-pick、Revert、Stash、擷取、拉取，推送時可選擇遠端與分支
 - **子模組與 worktree**：狀態就在側邊欄，和分支放在一起
 - **加入自己的工具**：用外掛把腳本放進工具列和選單
 
@@ -35,7 +36,7 @@
 curl -fsSL https://raw.githubusercontent.com/alandevc8763/Magic/main/install.sh | bash -s -- --lang zh-Hant
 ```
 
-再執行一次就會更新。要解除安裝，把 `Magic.app` 移到垃圾桶即可。
+Magic 會自動更新：每隔幾小時向 GitHub 查詢新版本，在背景下載，按下**更新**或結束 App 時安裝。可以在**設定 > 一般**關閉。要解除安裝，把 `Magic.app` 移到垃圾桶即可。
 
 <details>
 <summary><b>選項</b></summary>
@@ -69,6 +70,7 @@ curl -fsSL https://raw.githubusercontent.com/alandevc8763/Magic/main/install.sh 
 
 | 按鍵 | 動作 |
 | --- | --- |
+| ⌘0 | 顯示所有專案 |
 | ⌘1、⌘2 | 變更、歷史 |
 | ⌘↩ | 提交 |
 | ⇧⌘F、⇧⌘L、⇧⌘P | 擷取、拉取、推送 |

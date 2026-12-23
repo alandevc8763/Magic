@@ -6,6 +6,7 @@ struct MagicApp: App {
     init() {
         Preferences.applyGitPath()
         AppLanguage.atLaunch = .current
+        UpdateStore.shared.start()
     }
 
     var body: some Scene {
@@ -17,6 +18,7 @@ struct MagicApp: App {
             SidebarCommands()
             RepoCommands()
         }
+        Window("Projects", id: "projects") { ProjectsWindow() }.defaultSize(width: 760, height: 520)
         Window("Clone", id: "clone") { CloneWindow() }.windowResizability(.contentSize)
         Settings { PreferencesView() }
     }

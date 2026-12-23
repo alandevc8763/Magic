@@ -110,6 +110,179 @@ func write(_ text: String, _ url: URL) throws { try Data(text.utf8).write(to: ur
     passed += 1
 }
 
+@MainActor func projectState() async throws {
+    func summary(_ url: URL) async -> ProjectSummary? {
+        if case .ready(let summary) = await ProjectState.load(url.path) { return summary }
+        return nil
+    }
+    let (repo, git, url) = try await makeRepository("project 專案")
+    let empty = await summary(url)
+    check(empty?.branch != nil && empty?.head == nil && empty?.changes == 0, "project without a commit")
+    for name in ["1", "2", "3"] {
+        try write(name, url.appendingPathComponent(name))
+        try await repo.stage([FileChange(path: name, kind: .untracked)])
+        try await repo.commit(message: name, amend: false)
+    }
+    let remote = temporary.appendingPathComponent("project-remote.git")
+    try await git.run(["clone", "--bare", ".", remote.path])
+    try await git.run(["remote", "add", "origin", remote.path])
+    try await git.run(["fetch", "origin"])
+    let branch = try await git.text(["branch", "--show-current"])
+    try await git.run(["branch", "--set-upstream-to", "origin/" + branch])
+    // Two commits behind, one ahead, and two changed files.
+    try await git.run(["reset", "--hard", "HEAD~2"])
+    try write("own", url.appendingPathComponent("own"))
+    try await repo.stage([FileChange(path: "own", kind: .untracked)])
+    try await repo.commit(message: "own", amend: false)
+    try write("changed", url.appendingPathComponent("1"))
+    try write("new", url.appendingPathComponent("new"))
+    let state = await summary(url)
+    equal(state?.branch, branch, "branch of a project")
+    equal([state?.changes, state?.ahead, state?.behind], [2, 1, 2], "changes, ahead and behind")
+    try await git.run(["checkout", "--detach"])
+    let detached = await summary(url)
+    check(detached?.branch == nil && detached?.head != nil, "detached project")
+    let missing = await ProjectState.load(temporary.appendingPathComponent("gone").path)
+    equal(missing, .missing, "missing project")
+    let plain = temporary.appendingPathComponent("no repository")
+    try FileManager.default.createDirectory(at: plain, withIntermediateDirectories: true)
+    let unreadable = await ProjectState.load(plain.path)
+    equal(unreadable, .unreadable, "folder without a repository")
+}
+
+@MainActor func updating() async throws {
+    func version(_ text: String) -> AppVersion { AppVersion(text)! }
+    check(version("0.10.0") > version("0.9.9") && version("v1.0") == version("1.0.0") && version("1.2") < version("1.2.1"), "order of versions")
+    check(["", "v", "1.x", "1..2", "1.0-beta", "-1"].allSatisfy { AppVersion($0) == nil }, "no versions")
+
+    let folder = temporary.appendingPathComponent("update 更新")
+    func run(_ tool: String, _ arguments: [String]) async throws { try await GitRunner(directory: temporary, executable: tool).run(arguments) }
+    func makeApp(_ path: String, _ version: String, id: String = "app.test", system: String = "14.0") async throws -> URL {
+        let app = folder.appendingPathComponent(path)
+        try FileManager.default.createDirectory(at: app.appendingPathComponent("Contents/MacOS"), withIntermediateDirectories: true)
+        try FileManager.default.copyItem(atPath: "/usr/bin/true", toPath: app.appendingPathComponent("Contents/MacOS/Test").path)
+        let info = ["CFBundleExecutable": "Test", "CFBundleIdentifier": id, "CFBundleShortVersionString": version, "LSMinimumSystemVersion": system, "CFBundlePackageType": "APPL"]
+        try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0).write(to: app.appendingPathComponent("Contents/Info.plist"))
+        try await run("/usr/bin/codesign", ["--force", "--sign", "-", app.path])
+        return app
+    }
+    func installed(_ app: URL) -> String? {
+        (NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist")))?["CFBundleShortVersionString"] as? String
+    }
+    let app = try await makeApp("Applications/Test.app", "1.0.0")
+    let feed = folder.appendingPathComponent("feed.json")
+    func publish(_ archive: URL, _ version: String, digest: String? = nil) throws {
+        let hash = try sha256(archive)
+        let release: [String: Any] = ["tag_name": "v" + version, "html_url": "https://example.com",
+                                      "assets": [["name": "Test.zip", "browser_download_url": archive.absoluteString, "digest": "sha256:" + (digest ?? hash)]]]
+        try JSONSerialization.data(withJSONObject: release).write(to: feed)
+    }
+    func sha256(_ file: URL) throws -> String {
+        let process = Process(), pipe = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/shasum")
+        process.arguments = ["-a", "256", file.path]
+        process.standardOutput = pipe
+        try process.run()
+        return String(decoding: pipe.fileHandleForReading.readDataToEndOfFile().prefix(64), as: UTF8.self)
+    }
+    func archive(_ app: URL, _ name: String) async throws -> URL {
+        let file = folder.appendingPathComponent(name + ".zip")
+        try await run("/usr/bin/ditto", ["-c", "-k", "--keepParent", app.path, file.path])
+        return file
+    }
+    guard let updater = AppUpdater(feed: feed, app: app) else { check(false, "updater"); return }
+    func failure(_ archive: URL, _ version: String, digest: String? = nil) async throws -> UpdateError? {
+        try publish(archive, version, digest: digest)
+        guard let release = try await updater.newRelease() else { return nil }
+        do { _ = try await updater.prepare(release); return nil } catch { return error as? UpdateError }
+    }
+    let good = try await archive(makeApp("new/Test.app", "1.1.0"), "good")
+    for old in ["1.0.0", "0.9"] {
+        try publish(good, old)
+        let none = try await updater.newRelease()
+        equal(none, nil, "\(old) is no update")
+    }
+    var error = try await failure(good, "1.1.0", digest: String(repeating: "0", count: 64))
+    equal(error, .damaged, "wrong checksum")
+    error = try await failure(good, "1.2.0")
+    equal(error, .wrongApp, "the version is not the announced one")
+    error = try await failure(archive(makeApp("other/Test.app", "1.1.0", id: "app.other"), "other"), "1.1.0")
+    equal(error, .wrongApp, "another app")
+    error = try await failure(archive(makeApp("future/Test.app", "1.1.0", system: "99.0"), "future"), "1.1.0")
+    equal(error, .systemTooOld("99.0"), "macOS is too old")
+    let changed = try await makeApp("changed/Test.app", "1.1.0")
+    try write("changed", changed.appendingPathComponent("Contents/Info.plist.new"))
+    error = try await failure(archive(changed, "changed"), "1.1.0")
+    equal(error, .damaged, "the signature does not match")
+    equal(installed(app), "1.0.0", "a rejected update changes nothing")
+
+    try publish(good, "1.1.0")
+    guard let release = try await updater.newRelease() else { check(false, "new release"); return }
+    let prepared = try await updater.prepare(release)
+    equal(installed(app), "1.0.0", "preparing changes nothing")
+    try updater.install(prepared)
+    equal(installed(app), "1.1.0", "installed")
+    check(!FileManager.default.fileExists(atPath: prepared.deletingLastPathComponent().path), "the old version is removed")
+    try await run("/usr/bin/codesign", ["--verify", "--strict", app.path])
+}
+
+@MainActor func pushing() async throws {
+    equal(PushTarget(upstream: "a/b/c", remotes: ["a", "a/b"]), PushTarget(remote: "a/b", branch: "c"), "remote with a slash")
+    let (repo, git, url) = try await makeRepository("push 推送")
+    func commit(_ name: String) async throws {
+        try write(name, url.appendingPathComponent(name))
+        try await repo.stage([FileChange(path: name, kind: .untracked)])
+        try await repo.commit(message: name, amend: false)
+    }
+    try await commit("1")
+    let none = try await repo.defaultPushTarget(of: "main", upstream: nil, remotes: [])
+    equal(none, nil, "no remote")
+    for name in ["backup", "origin"] {
+        let path = temporary.appendingPathComponent("push-\(name).git").path
+        try await git.run(["init", "--bare", "--quiet", path])
+        try await git.run(["remote", "add", name, path])
+    }
+    func remote(_ name: String, _ ref: String) async throws -> String {
+        try await GitRunner(directory: temporary.appendingPathComponent("push-\(name).git")).text(["rev-parse", "--verify", "--quiet", ref], acceptedExitCodes: [0, 1])
+    }
+    let remotes = try await repo.remotes()
+    let first = try await repo.defaultPushTarget(of: "main", upstream: nil, remotes: remotes)
+    equal(first, PushTarget(remote: "origin", branch: "main"), "origin is preferred")
+    var comparison = try await repo.comparePush(of: "main", to: PushTarget(remote: "origin", branch: "main"))
+    equal(comparison, PushComparison(ahead: 1, behind: 0, isNewBranch: true), "new remote branch")
+    try await repo.push("main", to: PushTarget(remote: "origin", branch: "main"), setUpstream: true, tags: false)
+    var status = try await repo.status()
+    equal(status.upstream, "origin/main", "upstream is set")
+
+    try await commit("2")
+    try await repo.createTag("v1", at: try await repo.status().head!)
+    let other = PushTarget(remote: "backup", branch: "review/主 線")
+    let valid = PushTarget(remote: "backup", branch: "review/主線")
+    do { try await repo.push("main", to: other, setUpstream: false, tags: false); check(false, "invalid name") } catch { check(true, "invalid name") }
+    try await repo.push("main", to: valid, setUpstream: false, tags: true)
+    status = try await repo.status()
+    equal([status.upstream, "\(status.ahead)"], ["origin/main", "1"], "another remote leaves upstream alone")
+    let head = try await git.text(["rev-parse", "HEAD"])
+    let pushed = try await remote("backup", "refs/heads/review/主線"), tag = try await remote("backup", "refs/tags/v1")
+    equal([pushed, tag], [head, head], "pushed with another name and with tags")
+    let untouched = try await remote("origin", "refs/tags/v1")
+    equal(untouched, "", "nothing else is pushed")
+    try await git.run(["config", "branch.main.pushRemote", "backup"])
+    let configured = try await repo.defaultPushTarget(of: "main", upstream: "origin/main", remotes: remotes)
+    equal(configured, PushTarget(remote: "backup", branch: "main"), "configured push remote")
+
+    try await git.run(["reset", "--hard", "HEAD~1"])
+    try await commit("3")
+    comparison = try await repo.comparePush(of: "main", to: valid)
+    equal(comparison, PushComparison(ahead: 1, behind: 1, isNewBranch: false), "diverged")
+    do { try await repo.push("main", to: valid, setUpstream: false, tags: false); check(false, "never forced") } catch { check(true, "never forced") }
+    let kept = try await remote("backup", "refs/heads/review/主線")
+    equal(kept, head, "remote commits are kept")
+    try await git.run(["remote", "set-url", "origin", "https://me:secret@example.com/a.git"])
+    let address = try await repo.pushURL(of: "origin")
+    equal(address, "https://me@example.com/a.git", "password is not shown")
+}
+
 @MainActor func workflow() async throws {
     let (repo, git, url) = try await makeRepository("空 格 repo")
     equal(try await repo.status().changeCount, 0, "empty status")
@@ -417,6 +590,9 @@ do {
         group.addTask { try await interactiveRebase() }
         group.addTask { try await topology() }
         group.addTask { try await plugins() }
+        group.addTask { try await projectState() }
+        group.addTask { try await pushing() }
+        group.addTask { try await updating() }
         group.addTask { try await partialStaging("modified", old: base, new: changed) }
         group.addTask { try await partialStaging("crlf", old: base.replacingOccurrences(of: "\n", with: "\r\n"),
                                                  new: changed.replacingOccurrences(of: "\n", with: "\r\n")) }

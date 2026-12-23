@@ -1,0 +1,17 @@
+# Pushing a tag such as v0.2.0 tests, builds and publishes that version. Installed apps then update themselves.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: make test
+      - run: scripts/release.sh "$GITHUB_REF_NAME"
+      - run: gh release create "$GITHUB_REF_NAME" build/Magic-*.zip --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

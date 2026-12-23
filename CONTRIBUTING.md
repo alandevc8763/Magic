@@ -17,12 +17,14 @@ Sources/
     App/          Entry point, windows and menus
     Repository/   Main window and sidebar. RepoStore is the state of one window
     History/      Commit graph and details
+    Projects/     List of the repositories opened before
     Changes/      Staging, diff and commit
     Files/        File history, blame and file search
     Rebase/       Interactive rebase
     Topology/     Submodules and worktrees
     Plugins/      Loading and running plugins
     Settings/     Preferences and language
+    Updates/      Finding and installing a new version
     Shared/       Helpers
 Resources/        Info.plist, icon and the texts of each language
 Tests/            CoreTests for GitCore, UITest for the app
@@ -46,3 +48,10 @@ Keep `README.md` and `README_TW.md` in step. `scripts/uitest.sh en <directory>` 
 ## Icon
 
 Edit `Resources/AppIcon.svg`, then run `scripts/make-icon.sh`.
+
+## Release
+
+1. Raise both versions in `Resources/Info.plist`, and commit.
+2. Tag the commit with the same version and push the tag: `git tag v0.2.0 && git push origin v0.2.0`.
+
+GitHub Actions then tests, builds for Apple silicon and Intel, and publishes the release. Installed apps find it within a few hours. `scripts/updatetest.sh` tries an update with a made-up release.

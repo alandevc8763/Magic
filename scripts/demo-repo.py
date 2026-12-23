@@ -2,7 +2,8 @@
 """Creates the repository "aurora", a made-up weather app, for the UI test and the pictures of the README.
 
 Usage: scripts/demo-repo.py <directory>
-The directory gets "aurora", its remote "remote.git", and "library.git", which can be added as a submodule.
+The directory gets "aurora", its remotes "remote.git" and "backup.git", "library.git", which can be added as a submodule,
+and the small repositories "harbor" (two commits ahead), "lantern" (three behind, one change) and "compass".
 """
 import pathlib
 import subprocess
@@ -80,6 +81,8 @@ git("config", "user.email", "mei@example.com")
 git("init", "--bare", "-b", "main", str(root / "remote.git"))
 git("remote", "add", "origin", str(root / "remote.git"))
 git("push", "-u", "origin", "main", "feature/widgets")
+git("init", "--bare", "-b", "main", str(root / "backup.git"))
+git("remote", "add", "backup", str(root / "backup.git"))
 git("init", "--bare", "-b", "main", str(root / "library.git"))
 git("push", str(root / "library.git"), "v0.1:refs/heads/main")
 
@@ -89,3 +92,29 @@ readme[-2] = "Run make, then open the app."
 (work / "README.md").write_text("\n".join(readme))
 (work / "src/theme.swift").write_text(text("enum Theme { case light, dark }"))
 git("add", "src/theme.swift")
+
+
+def small(name, branch, ahead=0, behind=0, change=False):
+    path = root / name
+    path.mkdir()
+    git("init", "-b", branch, cwd=path)
+    git("config", "user.name", "Mei", cwd=path)
+    git("config", "user.email", "mei@example.com", cwd=path)
+    for number in range(4 + ahead):
+        (path / "notes.txt").write_text(f"{number}\n")
+        git("add", ".", cwd=path)
+        git("commit", "-m", f"Note {number}", cwd=path)
+        if number == 3:
+            git("clone", "--bare", ".", str(root / f"{name}.git"), cwd=path)
+            git("remote", "add", "origin", str(root / f"{name}.git"), cwd=path)
+            git("fetch", "origin", cwd=path)
+            git("branch", "--set-upstream-to", f"origin/{branch}", cwd=path)
+    if behind:
+        git("reset", "--hard", f"HEAD~{behind}", cwd=path)
+    if change:
+        (path / "draft.txt").write_text("draft\n")
+
+
+small("harbor", "main", ahead=2)
+small("lantern", "develop", behind=3, change=True)
+small("compass", "feature/offline-maps-with-contour-lines-and-shading")
