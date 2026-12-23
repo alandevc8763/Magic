@@ -75,6 +75,7 @@ struct ProjectsView: View {
                     Divider()
                     Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
                         .disabled(projects.states[path] == .missing)
+                    TerminalButton(folder: path).disabled(projects.states[path] == .missing)
                     Button("Copy Path") { copyToPasteboard(path) }
                     Divider()
                     // Only the entry: the folder stays.

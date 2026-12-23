@@ -1,5 +1,6 @@
 /* The keys are the English texts in the sources. "make strings" reports missing and unused ones. */
 "%@ (new)" = "%@（新）";
+"%@ could not be opened." = "無法開啟 %@。";
 "%@ failed" = "%@失敗";
 "%@: executable “%@” not found" = "%@：找不到可執行檔「%@」";
 "%@: plugin.json cannot be read" = "%@：plugin.json 無法讀取";
@@ -50,6 +51,7 @@
 "Check Out This Commit (Detached HEAD)…" = "切換到這個提交（分離 HEAD）…";
 "Check Out" = "切換";
 "Cherry-Pick onto Current Branch" = "Cherry-pick 到目前分支";
+"Choose" = "選擇";
 "Choose…" = "選擇…";
 "Click to relaunch and update." = "點一下即可重新啟動並完成更新。";
 "Clone" = "Clone";
@@ -198,11 +200,15 @@
 "Oldest first, drag to reorder. Squash and fixup put the changes into the previous commit kept." = "由舊到新排列，拖曳可調整順序。「合併」會把內容併入上一個保留的提交。";
 "Only the local branch is deleted. Git refuses to delete a branch which is not merged." = "只會刪除本機分支。尚未合併的分支會被 git 拒絕刪除。";
 "Only this repository forgets it, together with its remote branches in the sidebar. Nothing is deleted on the server." = "只有這個 repo 會移除它，以及側邊欄中它的遠端分支。伺服器上不會刪除任何東西。";
+"Open in %@" = "在 %@ 開啟";
 "Open in New Tab" = "在新分頁開啟";
+"Open in Terminal" = "在終端機開啟";
 "Open Plugins Folder" = "開啟外掛資料夾";
 "Open Repository…" = "開啟 repo…";
+"Open this folder in the terminal (⌃⌘T)" = "在終端機開啟這個資料夾（⌃⌘T）";
 "Open" = "開啟";
 "Opening…" = "正在開啟…";
+"Other App…" = "其他 App…";
 "Other name…" = "其他名稱…";
 "Path in the repository" = "放在 repo 內的路徑";
 "Path" = "路徑";
@@ -290,6 +296,7 @@
 "Sync Submodules" = "同步子模組";
 "Sync URLs" = "同步網址";
 "Tags" = "標籤";
+"Terminal" = "終端機";
 "The app could not be replaced: %@" = "無法替換 App：%@";
 "The commits of the current branch are created again on top of “%@”. Their SHAs change." = "目前分支的提交會在「%@」之上重新建立，SHA 會改變。";
 "The downloaded update is damaged." = "下載的更新已損壞。";

@@ -42,6 +42,7 @@ struct TopologySections: View {
             .help(Text(verbatim: "\(module.path) · \(module.commit.short)"))
             .contextMenu {
                 Button("Open in New Tab") { store.openRepository?(path) }.disabled(module.state == .notInitialized)
+                TerminalButton(folder: path).disabled(module.state == .notInitialized)
                 Button("Initialize and Update") { store.perform(L("Update Submodule")) { try await $0.updateSubmodule(module) } }.disabled(store.busy != nil)
                 Divider()
                 Button("Remove…") {
@@ -64,6 +65,7 @@ struct TopologySections: View {
             .contextMenu {
                 Button("Open in New Tab") { store.openRepository?(tree.path) }.disabled(isCurrent || tree.isMissing)
                 Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: tree.path)]) }.disabled(tree.isMissing)
+                TerminalButton(folder: tree.path).disabled(tree.isMissing)
                 Divider()
                 Button("Remove…") {
                     store.confirm(L("Remove this worktree?"), L("The folder \(tree.path) is deleted, the branch is kept. Git refuses if there are uncommitted changes."), button: L("Remove")) {

@@ -77,6 +77,28 @@ enum UITest {
     private static func run(_ store: RepoStore) async {
         NSApp.activate(ignoringOtherApps: true)
         print("language: \(Bundle.main.preferredLocalizations.first ?? "none"), \(L("Commit History"))")
+        if let id = ProcessInfo.processInfo.environment["UITEST_TERMINAL"] {
+            // Opens a real terminal, so this is not part of the complete test.
+            UserDefaults.standard.set(id, forKey: Preferences.Key.terminalApp)
+            defer { UserDefaults.standard.removeObject(forKey: Preferences.Key.terminalApp) }
+            await wait("repository") { store.status.head != nil && mainWindow != nil }
+            await capture("29-terminal-button")
+            // The commands of a repository work on the active window only.
+            NSApp.activate(ignoringOtherApps: true)
+            mainWindow?.makeKeyAndOrderFront(nil)
+            await wait("active window") { NSApp.isActive && mainWindow?.isKeyWindow == true }
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            // Whoever starts the test looks for the shell.
+            press("t", 17, [.command, .control])
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            check(NSApp.modalWindow == nil, "no error")
+            return
+        }
+        if ProcessInfo.processInfo.environment["UITEST_ONLY"] == "shortcuts" {
+            await wait("repository") { store.status.head != nil && mainWindow != nil }
+            await shortcuts(store)
+            return
+        }
         if ProcessInfo.processInfo.environment["UITEST_ONLY"] == "everyday" {
             await wait("history") { store.rows.count > 50 && store.status.head != nil }
             await everyday(store)
@@ -205,6 +227,7 @@ enum UITest {
         await topology(store)
         await plugins(store)
         await everyday(store)
+        await shortcuts(store)
         await windows(store)
         await projects(store)
     }
@@ -361,6 +384,42 @@ enum UITest {
         await wait("plugin output closed") { mainWindow?.attachedSheet == nil }
     }
 
+    /// Used instead of opening a real terminal.
+    static var openTerminal: ((String) -> Void)?
+
+    /// Presses a shortcut as the keyboard does.
+    private static func press(_ key: String, _ code: UInt16, _ modifiers: NSEvent.ModifierFlags) {
+        for type in [NSEvent.EventType.keyDown, .keyUp] {
+            if let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
+                                            windowNumber: mainWindow?.windowNumber ?? 0, context: nil, characters: key,
+                                            charactersIgnoringModifiers: key, isARepeat: false, keyCode: code) { NSApp.postEvent(event, atStart: false) }
+        }
+    }
+
+    private static func shortcuts(_ store: RepoStore) async {
+        NSApp.activate(ignoringOtherApps: true)
+        mainWindow?.makeKeyAndOrderFront(nil)
+        await wait("active window") { NSApp.isActive && mainWindow?.isKeyWindow == true && ActiveRepo.shared.store === store }
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        press("1", 18, .command)
+        await wait("⌘1") { store.section == .changes }
+        press("2", 19, .command)
+        await wait("⌘2") { store.section == .history }
+        var opened: [String] = []
+        openTerminal = { opened.append($0) }
+        press("t", 17, [.command, .control])
+        await wait("⌃⌘T") { opened == [store.repo.root.path] }
+        openTerminal = nil
+        press("o", 31, [.command, .shift])
+        await wait("⇧⌘O") { store.isFindingFile && mainWindow?.attachedSheet != nil }
+        store.isFindingFile = false
+        await wait("file finder is closed") { mainWindow?.attachedSheet == nil }
+        press("p", 35, [.command, .shift])
+        await wait("⇧⌘P") { store.pushRequest != nil && mainWindow?.attachedSheet != nil }
+        store.pushRequest = nil
+        await wait("push sheet is closed") { mainWindow?.attachedSheet == nil }
+    }
+
     private static func everyday(_ store: RepoStore) async {
         // Leave a clean working tree behind the other tests.
         store.perform("commit") { repo in
@@ -462,6 +521,11 @@ enum UITest {
     }
 
     private static func windows(_ store: RepoStore) async {
+        check(TerminalApp.installed.first?.id == TerminalApp.defaultID && TerminalApp.current?.id == TerminalApp.defaultID, "Terminal is the default")
+        UserDefaults.standard.set("not.installed", forKey: Preferences.Key.terminalApp)
+        check(TerminalApp.current?.id == TerminalApp.defaultID, "Terminal replaces a removed app")
+        UserDefaults.standard.removeObject(forKey: Preferences.Key.terminalApp)
+        check(TerminalApp.arguments(for: "org.alacritty", folder: "/a b") == ["--working-directory", "/a b"], "folder as an argument")
         let preferences = host(PreferencesView(), L("Settings"))
         await capture("14-preferences", preferences)
         preferences.close()
@@ -488,6 +552,19 @@ enum UITest {
         NSApp.appearance = nil
     }
 
+    private static func performMenuItem(_ title: String) -> Bool {
+        func find(_ menu: NSMenu?) -> (NSMenu, Int)? {
+            for (index, item) in (menu?.items ?? []).enumerated() {
+                if item.title == title, item.submenu == nil, let menu { return (menu, index) }
+                if let found = find(item.submenu) { return found }
+            }
+            return nil
+        }
+        guard let (menu, index) = find(NSApp.mainMenu) else { return false }
+        menu.performActionForItem(at: index)
+        return true
+    }
+
     private static func projects(_ store: RepoStore) async {
         let list = ProjectList.shared
         let parent = store.repo.root.deletingLastPathComponent()
@@ -501,14 +578,7 @@ enum UITest {
         paths.forEach(list.add)
         check(list.recent == paths.reversed(), "the latest project is first")
         list.setPinned(paths[2], true)
-        func find(_ title: String, _ menu: NSMenu?) -> (NSMenu, Int)? {
-            for (index, item) in (menu?.items ?? []).enumerated() {
-                if item.title == title, item.submenu == nil, let menu { return (menu, index) }
-                if let found = find(title, item.submenu) { return found }
-            }
-            return nil
-        }
-        if let (menu, index) = find(L("Show Projects"), NSApp.mainMenu) { menu.performActionForItem(at: index) } else { check(false, "menu item") }
+        check(performMenuItem(L("Show Projects")), "menu item")
         func window() -> NSWindow? { NSApp.windows.first { $0.isVisible && $0.title == L("Projects") } }
         await wait("the list opens in its own window") { window() != nil }
         await wait("the state of every project is read") { paths.allSatisfy { list.states[$0] != nil } }

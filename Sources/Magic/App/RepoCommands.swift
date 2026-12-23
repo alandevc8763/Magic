@@ -1,28 +1,42 @@
+import AppKit
 import GitCore
 import SwiftUI
 
+/// The items of the Repo menu are never disabled: macOS applies that to a menu only when it is opened, so that the
+/// shortcuts would stay dead after a repository has loaded. They look for the repository when they are used instead.
 struct RepoCommands: Commands {
-    @FocusedObject private var store: RepoStore?
     @Environment(\.openWindow) private var openWindow
 
-    var body: some Commands {
+    @MainActor var body: some Commands {
         CommandGroup(after: .appInfo) { Button("Check for Updates…") { UpdateStore.shared.checkNow() } }
         CommandGroup(after: .newItem) {
             Button("Show Projects") { openWindow(id: "projects") }.keyboardShortcut("0")
             Button("Clone…") { openWindow(id: "clone") }.keyboardShortcut("n", modifiers: [.command, .shift])
         }
         CommandMenu("Repo") {
-            Button("Changes") { store?.section = .changes }.keyboardShortcut("1").disabled(store == nil)
-            Button("History") { store?.section = .history }.keyboardShortcut("2").disabled(store == nil)
+            Button("Changes") { run { $0.section = .changes } }.keyboardShortcut("1")
+            Button("History") { run { $0.section = .history } }.keyboardShortcut("2")
             Divider()
-            Button("Refresh") { store?.refresh() }.keyboardShortcut("r").disabled(store == nil)
-            Button("Fetch") { store?.perform(L("Fetch")) { try await $0.fetch() } }.keyboardShortcut("f", modifiers: [.command, .shift]).disabled(store == nil)
-            Button("Pull") { store?.perform(L("Pull")) { [mode = Preferences.pullMode.core] in try await $0.pull(mode) } }
-                .keyboardShortcut("l", modifiers: [.command, .shift]).disabled(store?.status.upstream == nil)
-            Button("Push…") { store?.push() }.keyboardShortcut("p", modifiers: [.command, .shift]).disabled(store == nil)
+            Button("Refresh") { run { $0.refresh() } }.keyboardShortcut("r")
+            Button("Fetch") { run { $0.perform(L("Fetch")) { try await $0.fetch() } } }.keyboardShortcut("f", modifiers: [.command, .shift])
+            Button("Pull") {
+                run { store in
+                    guard store.status.upstream != nil else { return NSSound.beep() }
+                    store.perform(L("Pull")) { [mode = Preferences.pullMode.core] in try await $0.pull(mode) }
+                }
+            }
+            .keyboardShortcut("l", modifiers: [.command, .shift])
+            Button("Push…") { run { $0.push() } }.keyboardShortcut("p", modifiers: [.command, .shift])
             Divider()
-            Button("Find File…") { store?.isFindingFile = true }.keyboardShortcut("o", modifiers: [.command, .shift]).disabled(store == nil)
-            Button("Create Branch…") { store?.newBranch(at: nil) }.keyboardShortcut("b", modifiers: [.command, .shift]).disabled(store == nil)
+            Button("Find File…") { run { $0.isFindingFile = true } }.keyboardShortcut("o", modifiers: [.command, .shift])
+            Button("Open in Terminal") { run { TerminalApp.open($0.repo.root.path) } }.keyboardShortcut("t", modifiers: [.command, .control])
+            Button("Create Branch…") { run { $0.newBranch(at: nil) } }.keyboardShortcut("b", modifiers: [.command, .shift])
         }
+    }
+
+    @MainActor private func run(_ action: (RepoStore) -> Void) {
+        // Without a repository, or while a sheet waits for an answer, there is nothing to do.
+        guard let store = ActiveRepo.shared.store, NSApp.keyWindow?.sheetParent == nil else { return NSSound.beep() }
+        action(store)
     }
 }

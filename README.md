@@ -80,6 +80,7 @@ Press ⇧⌘O and type a part of a path. In blame, step back to the version befo
 | ⇧⌘F, ⇧⌘L, ⇧⌘P | Fetch, Pull, Push |
 | ⇧⌘B | Create a branch |
 | ⇧⌘O | Find a file |
+| ⌃⌘T | Open the folder in your terminal. Choose the app in Settings > General |
 | ⇧⌘N | Clone |
 | ⌘R | Refresh |
 

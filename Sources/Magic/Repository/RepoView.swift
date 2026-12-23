@@ -23,7 +23,7 @@ struct RepoView: View {
         .navigationTitle(store.repo.root.lastPathComponent)
         .navigationSubtitle(subtitle)
         .toolbar { toolbar }
-        .focusedSceneObject(store)
+        .background(RepoWindowReader(store: store))
         .alert("Something Went Wrong", isPresented: present($store.error), presenting: store.error) { _ in
             Button("OK") {}
         } message: { Text($0) }
@@ -76,6 +76,7 @@ struct RepoView: View {
                 .help("Stash changes").disabled(store.busy != nil || store.status.changeCount == 0)
             Button { store.isFindingFile = true } label: { Label("Find File", systemImage: "doc.text.magnifyingglass") }
                 .help("Find a file to see its history or blame (⇧⌘O)")
+            TerminalButton(folder: store.repo.root.path).help("Open this folder in the terminal (⌃⌘T)")
             PluginToolbarMenu(store: store)
         }
     }

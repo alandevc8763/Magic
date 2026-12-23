@@ -8,7 +8,7 @@ struct PreferencesView: View {
             GitPreferences().tabItem { Label("Git", systemImage: "arrow.triangle.branch") }
             PluginPreferences().tabItem { Label("Plugins", systemImage: "puzzlepiece.extension") }
         }
-        .frame(width: 560, height: 400)
+        .frame(width: 560, height: 440)
     }
 }
 
@@ -45,6 +45,7 @@ private struct GeneralPreferences: View {
                 ForEach([5, 15, 30, 60], id: \.self) { Text("Every \($0) minutes").tag($0) }
             }
             Stepper("Diff font size: \(Int(diffFontSize))", value: $diffFontSize, in: 9...24)
+            TerminalPicker()
             Section { UpdatePreferences() }
         }
         .formStyle(.grouped)
