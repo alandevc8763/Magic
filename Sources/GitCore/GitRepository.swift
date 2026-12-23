@@ -14,7 +14,7 @@ public struct GitRepository: Sendable {
         let gitDir = try await git.text(["rev-parse", "--absolute-git-dir"])
         let common = try await git.text(["rev-parse", "--git-common-dir"])
         return GitRepository(root: root, gitDirectory: URL(fileURLWithPath: gitDir),
-                             commonDirectory: URL(fileURLWithPath: common, relativeTo: url).standardizedFileURL)
+                             commonDirectory: URL(fileURLWithPath: common, relativeTo: URL(fileURLWithPath: url.path, isDirectory: true)).standardizedFileURL)
     }
 
     private init(root: URL, gitDirectory: URL, commonDirectory: URL) {

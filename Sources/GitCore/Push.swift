@@ -21,6 +21,10 @@ public struct PushComparison: Equatable, Sendable {
     public let ahead: Int
     public let behind: Int
     public let isNewBranch: Bool
+    /// The remote branch as of the last fetch.
+    public var remoteHead: ObjectID?
+    /// The latest commits a force push would remove from the remote branch, at most five.
+    public var replaced: [String] = []
     public init(ahead: Int, behind: Int, isNewBranch: Bool) {
         self.ahead = ahead
         self.behind = behind
@@ -42,25 +46,30 @@ extension GitRepository {
 
     /// The address pushed to, without a password contained in it.
     public func pushURL(of remote: String) async throws -> String {
-        let url = try await git.text(["remote", "get-url", "--push", remote])
-        guard var parts = URLComponents(string: url), parts.password != nil else { return url }
-        parts.password = nil
-        return parts.string ?? ""
+        Self.withoutPassword(try await git.text(["remote", "get-url", "--push", remote]))
     }
 
     public func comparePush(of branch: String, to target: PushTarget) async throws -> PushComparison {
         let local = "refs/heads/" + branch, remote = "refs/remotes/\(target.remote)/\(target.branch)"
         guard try await !git.text(["for-each-ref", "--format=%(refname)", remote]).split(separator: "\n").contains(Substring(remote)) else {
             let counts = try await git.text(["rev-list", "--left-right", "--count", "\(remote)...\(local)", "--"]).split(separator: "\t").compactMap { Int($0) }
-            return PushComparison(ahead: counts.last ?? 0, behind: counts.first ?? 0, isNewBranch: false)
+            var result = PushComparison(ahead: counts.last ?? 0, behind: counts.first ?? 0, isNewBranch: false)
+            result.remoteHead = ObjectID(try await git.text(["rev-parse", "--verify", remote]))
+            if result.behind > 0 {
+                result.replaced = try await git.text(["log", "--no-show-signature", "--max-count=5", "--format=%h %s (%an)", "\(local)..\(remote)", "--"])
+                    .split(separator: "\n").map(String.init)
+            }
+            return result
         }
         let count = try await git.text(["rev-list", "--count", local, "--not", "--remotes=" + target.remote, "--"])
         return PushComparison(ahead: Int(count) ?? 0, behind: 0, isNewBranch: true)
     }
 
-    /// Never forces: git rejects the push if the remote branch has other commits.
-    public func push(_ branch: String, to target: PushTarget, setUpstream: Bool, tags: Bool) async throws {
-        try await git.run(["push"] + (setUpstream ? ["--set-upstream"] : []) + (tags ? ["--tags"] : [])
+    /// - Parameter replacing: Forces the push, but only if the remote branch is still at this commit. The commit is the one shown to the
+    ///   user, not the remote-tracking branch, as a fetch in the background can have moved that to commits nobody has seen.
+    ///   Without it git rejects the push if the remote branch has other commits.
+    public func push(_ branch: String, to target: PushTarget, setUpstream: Bool, tags: Bool, replacing: ObjectID? = nil) async throws {
+        try await git.run(["push"] + (replacing.map { ["--force-with-lease=refs/heads/\(target.branch):\($0)"] } ?? []) + (setUpstream ? ["--set-upstream"] : []) + (tags ? ["--tags"] : [])
             + ["--", target.remote, "refs/heads/\(branch):refs/heads/\(target.branch)"])
     }
 }

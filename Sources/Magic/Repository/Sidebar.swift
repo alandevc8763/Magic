@@ -14,11 +14,25 @@ struct Sidebar: View {
                 Label("History", systemImage: "point.3.connected.trianglepath.dotted").tag(Page.history)
             }
             Section("Branches") { ForEach(filtered(.branch)) { branchRow($0) } }
-            Section("Remotes", isExpanded: $showsRemotes) { ForEach(filtered(.remote)) { remoteRow($0) } }
-            Section("Tags", isExpanded: $showsTags) {
-                ForEach(filtered(.tag)) { ref in
-                    row(ref, icon: "tag").contextMenu { Button("Copy Name") { copyToPasteboard(ref.name) } }
+            Section("Remotes", isExpanded: $showsRemotes) {
+                ForEach(filtered(.remote)) { remoteRow($0) }
+                Menu("Manage Remotes") {
+                    Button("Add Remote…") { store.remoteRequest = RemoteRequest(name: nil) }
+                    ForEach(store.remotes, id: \.self) { remote in
+                        Menu(remote) {
+                            Button("Edit…") { store.remoteRequest = RemoteRequest(name: remote) }
+                            Button("Remove…") {
+                                store.confirm(L("Remove the remote “\(remote)”?"), L("Only this repository forgets it, together with its remote branches in the sidebar. Nothing is deleted on the server."), button: L("Remove")) {
+                                    try await $0.removeRemote(remote)
+                                }
+                            }
+                        }
+                    }
                 }
+                .menuStyle(.borderlessButton).foregroundStyle(.secondary).disabled(store.busy != nil)
+            }
+            Section("Tags", isExpanded: $showsTags) {
+                ForEach(filtered(.tag)) { tagRow($0) }
             }
             TopologySections(store: store)
             if !store.stashes.isEmpty {
@@ -74,6 +88,31 @@ struct Sidebar: View {
             Button("Merge into Current Branch") { store.perform(L("Merge")) { try await $0.merge(ref.name) } }.disabled(store.busy != nil)
             Divider()
             Button("Copy Name") { copyToPasteboard(ref.name) }
+        }
+    }
+
+    private func tagRow(_ ref: GitRef) -> some View {
+        let name = ref.name
+        return row(ref, icon: "tag").contextMenu {
+            Group {
+                ForEach(store.remotes, id: \.self) { remote in
+                    Button("Push to \(remote)") { store.perform(L("Push Tag")) { try await $0.pushTag(name, to: remote) } }
+                }
+                Divider()
+                Button("Delete…") {
+                    store.confirm(L("Delete the tag “\(name)”?"), L("It is deleted from this repository only. Remotes which have the tag keep it."), button: L("Delete")) { try await $0.deleteTag(name) }
+                }
+                ForEach(store.remotes, id: \.self) { remote in
+                    Button("Delete from \(remote)…") {
+                        store.confirm(L("Delete the tag “\(name)” from \(remote)?"), L("It disappears for everybody using this remote. The tag in this repository stays."), button: L("Delete")) {
+                            try await $0.deleteTag(name, from: remote)
+                        }
+                    }
+                }
+            }
+            .disabled(store.busy != nil)
+            Divider()
+            Button("Copy Name") { copyToPasteboard(name) }
         }
     }
 

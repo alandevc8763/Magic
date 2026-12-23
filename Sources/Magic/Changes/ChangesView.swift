@@ -15,7 +15,7 @@ struct ChangesView: View {
                 commitBox
             }
             .frame(minWidth: 280, idealWidth: 360, maxWidth: 560)
-            DiffPane(diff: store.workingDiff, action: diffAction) { store.applyLines($0) }
+            DiffPane(diff: store.workingDiff, action: diffAction, onDiscard: diffAction == .stage ? { store.discardLines($0) } : nil) { store.applyLines($0) }
                 .frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity)
         }
     }
@@ -55,6 +55,11 @@ struct ChangesView: View {
         if conflicts.isEmpty {
             Button(action.title) { perform(files) }
             if action == .stage { Button("Discard Changes…") { store.discard(files) } }
+            // Rules have no effect on files git already tracks.
+            if files.allSatisfy({ $0.kind == .untracked }) {
+                Menu("Ignore") { ignoreButtons(files, .repository) }
+                Menu("Ignore on This Mac Only") { ignoreButtons(files, .local) }
+            }
         } else if files.count == 1 {
             Button("Use Current Version (Ours)") { store.perform(L("Resolve Conflict")) { try await $0.resolve(files[0], useOurs: true) } }
             Button("Use Incoming Version (Theirs)") { store.perform(L("Resolve Conflict")) { try await $0.resolve(files[0], useOurs: false) } }
@@ -70,6 +75,18 @@ struct ChangesView: View {
         Button("Open") { files.forEach { NSWorkspace.shared.open(url($0)) } }
         Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting(files.map(url)) }
         Button("Copy Path") { copyToPasteboard(files.map(\.path).joined(separator: "\n")) }
+    }
+
+    @ViewBuilder private func ignoreButtons(_ files: [FileChange], _ scope: IgnoreScope) -> some View {
+        let paths = files.map(\.path)
+        Button(files.count == 1 ? paths[0] : L("\(files.count) files")) { store.ignore(paths.map(IgnoreRule.file), scope: scope) }
+        let folders = Set(paths.map(IgnoreRule.folder)), extensions = Set(paths.map(IgnoreRule.fileExtension))
+        if folders.count == 1, let folder = folders.first ?? nil {
+            Button("Everything in \(folder)") { store.ignore([folder], scope: scope) }
+        }
+        if extensions.count == 1, let pattern = extensions.first ?? nil {
+            Button("All files \(pattern)") { store.ignore([pattern], scope: scope) }
+        }
     }
 
     private func url(_ file: FileChange) -> URL { store.repo.root.appendingPathComponent(file.path) }

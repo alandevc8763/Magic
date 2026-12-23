@@ -17,6 +17,7 @@ struct PushSheet: View {
     @State private var newName = ""
     @State private var tracks: Bool
     @State private var pushesTags = false
+    @State private var forces = false
     @State private var url = ""
     @State private var comparison: PushComparison?
     @Environment(\.dismiss) private var dismiss
@@ -62,11 +63,21 @@ struct PushSheet: View {
             Section {
                 Toggle("Use as upstream for pull and push", isOn: target == upstream ? .constant(true) : $tracks).disabled(target == upstream)
                 Toggle("Push all tags", isOn: $pushesTags)
+                if let comparison, comparison.behind > 0 {
+                    Toggle("Force push, and replace the commits on the remote", isOn: $forces)
+                    if forces { replacedCommits(comparison) }
+                }
             }
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Push", action: push).keyboardShortcut(.defaultAction).disabled(target.branch.isEmpty || store.busy != nil)
+                // Return never forces.
+                if forces {
+                    Button("Force Push", role: .destructive, action: push).tint(.red).buttonStyle(.borderedProminent)
+                        .disabled(store.busy != nil || comparison?.remoteHead == nil)
+                } else {
+                    Button("Push", action: push).keyboardShortcut(.defaultAction).disabled(target.branch.isEmpty || store.busy != nil)
+                }
             }
         }
         .formStyle(.grouped).frame(width: 520).fixedSize(horizontal: false, vertical: true)
@@ -77,6 +88,7 @@ struct PushSheet: View {
         }
         .task(id: target) {
             comparison = nil
+            forces = false
             guard !target.branch.isEmpty else { return }
             let result = try? await store.repo.comparePush(of: request.branch, to: target)
             if !Task.isCancelled { comparison = result }
@@ -92,7 +104,7 @@ struct PushSheet: View {
                     Text("The remote branch is up to date.")
                 }
                 if comparison.ahead > 0 { Text("Commits to push: \(comparison.ahead)") }
-                if comparison.behind > 0 {
+                if comparison.behind > 0, !forces {
                     warning("The remote branch has commits you do not have: \(comparison.behind). Pull or merge them first, or the push is rejected.")
                 }
             } else {
@@ -102,7 +114,17 @@ struct PushSheet: View {
                 warning("“\(request.branch)” is pushed into the different branch “\(target.branch)”.")
             }
         }
-        .font(.callout).foregroundStyle(.secondary)
+        .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.leading)
+    }
+
+    private func replacedCommits(_ comparison: PushComparison) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Label("Commits removed from \(remote)/\(target.branch): \(comparison.behind)", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
+            ForEach(comparison.replaced, id: \.self) { Text($0).font(.caption.monospaced()).lineLimit(1).truncationMode(.middle) }
+            if comparison.behind > comparison.replaced.count { Text(verbatim: "…").font(.caption) }
+            Text("The push is rejected if somebody has pushed anything else since the last fetch.").font(.caption).foregroundStyle(.secondary)
+        }
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func warning(_ text: LocalizedStringKey) -> some View {
@@ -111,7 +133,10 @@ struct PushSheet: View {
 
     private func push() {
         let branch = request.branch, target = target, tracks = tracks && target != upstream, tags = pushesTags
+        let replacing = forces ? comparison?.remoteHead : nil
+        // Never an ordinary push in place of a forced one, nor the other way round.
+        guard !forces || replacing != nil else { return }
         dismiss()
-        store.perform(L("Push")) { try await $0.push(branch, to: target, setUpstream: tracks, tags: tags) }
+        store.perform(L("Push")) { try await $0.push(branch, to: target, setUpstream: tracks, tags: tags, replacing: replacing) }
     }
 }

@@ -34,6 +34,8 @@ struct RepoView: View {
         .sheet(item: $store.prompt) { NameSheet(prompt: $0) }
         .sheet(item: $store.topologyPrompt) { AddTopologySheet(store: store, kind: $0.kind) }
         .sheet(item: $store.pushRequest) { PushSheet(store: store, request: $0) }
+        .sheet(item: $store.resetRequest) { ResetSheet(store: store, request: $0) }
+        .sheet(item: $store.remoteRequest) { RemoteSheet(store: store, request: $0) }
         .sheet(item: $store.rebasePlan) { RebaseView(store: store, plan: $0) }
         .sheet(item: $store.pluginOutput) { PluginOutputSheet(output: $0) }
         .sheet(isPresented: $store.isFindingFile) { FileFinder(store: store) }

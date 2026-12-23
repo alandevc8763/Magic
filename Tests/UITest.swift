@@ -77,6 +77,11 @@ enum UITest {
     private static func run(_ store: RepoStore) async {
         NSApp.activate(ignoringOtherApps: true)
         print("language: \(Bundle.main.preferredLocalizations.first ?? "none"), \(L("Commit History"))")
+        if ProcessInfo.processInfo.environment["UITEST_ONLY"] == "everyday" {
+            await wait("history") { store.rows.count > 50 && store.status.head != nil }
+            await everyday(store)
+            return
+        }
         if CommandLine.arguments.contains("update") {
             await wait("the update is downloaded", seconds: 20) { if case .ready = UpdateStore.shared.state { return true } else { return false } }
             await capture("update")
@@ -199,6 +204,7 @@ enum UITest {
         await rebase(store)
         await topology(store)
         await plugins(store)
+        await everyday(store)
         await windows(store)
         await projects(store)
     }
@@ -233,6 +239,33 @@ enum UITest {
             NotificationCenter.default.removeObserver(observer)
         }
         return titles
+    }
+
+    /// Clicks into the sheet. The controls of SwiftUI are not views of their own, so they are found by their place only.
+    private static func click(x: CGFloat, fromTop: CGFloat) async {
+        guard let sheet = mainWindow?.attachedSheet, let height = sheet.contentView?.bounds.height else { check(false, "sheet to click"); return }
+        await click(sheet, NSPoint(x: x, y: height - fromTop))
+    }
+
+    /// The button in the lower right corner.
+    private static func clickMainButton() async {
+        guard let sheet = mainWindow?.attachedSheet, let width = sheet.contentView?.bounds.width else { check(false, "sheet to click"); return }
+        await click(sheet, NSPoint(x: width - 55, y: 40))
+    }
+
+    private static func click(_ window: NSWindow, _ point: NSPoint) async {
+        // The first click into an inactive window only activates it.
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        await wait("window is active") { NSApp.isActive && window.isKeyWindow }
+        // The release is queued first, as pressing blocks until it arrives.
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            if let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                              windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) {
+                NSApp.postEvent(event, atStart: false)
+            }
+        }
+        try? await Task.sleep(nanoseconds: 300_000_000)
     }
 
     private static func pressReturn() {
@@ -328,6 +361,106 @@ enum UITest {
         await wait("plugin output closed") { mainWindow?.attachedSheet == nil }
     }
 
+    private static func everyday(_ store: RepoStore) async {
+        // Leave a clean working tree behind the other tests.
+        store.perform("commit") { repo in
+            try await repo.stage(try await repo.status().unstaged)
+            if try await !repo.status().staged.isEmpty { try await repo.commit(message: "everything", amend: false) }
+        }
+        await wait("clean working tree") { store.busy == nil && store.status.changeCount == 0 && store.status.head != nil }
+
+        // Discard one of two hunks with its button.
+        let readme = store.repo.root.appendingPathComponent("README.md")
+        let original = (try? String(contentsOf: readme, encoding: .utf8)) ?? ""
+        var lines = original.components(separatedBy: "\n")
+        lines[0] = "first change"
+        lines[lines.count - 2] = "last change"
+        try? lines.joined(separator: "\n").write(to: readme, atomically: true, encoding: .utf8)
+        store.section = .changes
+        await wait("change is noticed") { store.status.unstaged.contains { $0.path == "README.md" } }
+        store.unstagedSelection = ["README.md"]
+        await wait("two hunks") { store.workingDiff?.hunks.count == 2 }
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        await capture("24-discard-hunk")
+        views(NSButton.self).first { $0.title == L("Discard Hunk…") && !$0.isHidden }?.performClick(nil)
+        await wait("discarding asks first") { store.confirmation != nil && mainWindow?.attachedSheet != nil }
+        check((try? String(contentsOf: readme, encoding: .utf8))?.contains("first change") == true, "nothing is discarded yet")
+        await capture("25-discard-confirm")
+        views(NSButton.self).first { $0.title == L("Discard") && $0.window == mainWindow?.attachedSheet }?.performClick(nil)
+        await wait("one hunk is discarded") { store.busy == nil && store.workingDiff?.hunks.count == 1 }
+        let left = (try? String(contentsOf: readme, encoding: .utf8)) ?? ""
+        check(!left.contains("first change") && left.contains("last change"), "the other hunk stays")
+
+        // Ignore a file.
+        try? Data("x".utf8).write(to: store.repo.root.appendingPathComponent("debug.log"))
+        await wait("new file") { store.status.unstaged.contains { $0.path == "debug.log" } }
+        store.ignore([IgnoreRule.fileExtension(of: "debug.log") ?? ""], scope: .local)
+        await wait("ignored") { store.busy == nil && !store.status.unstaged.contains { $0.path == "debug.log" } }
+
+        // Reset by one commit, first the sheet with changes to lose.
+        guard let head = store.status.head, store.rows.count > 2, let branch = store.status.branch else { check(false, "history"); return }
+        store.section = .history
+        store.show(store.rows[1].id)
+        store.resetRequest = ResetRequest(branch: branch, commit: store.rows[1].id, subject: store.rows[1].commit.subject)
+        await wait("reset sheet") { mainWindow?.attachedSheet != nil }
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        // Short texts are next to each other, long ones below each other.
+        let isRow = (mainWindow?.attachedSheet?.contentView?.bounds.height ?? 0) < 300
+        await click(x: isRow ? 428 : 37, fromTop: isRow ? 138 : 196)
+        await capture("26-reset-hard")
+        await clickMainButton()
+        let target = store.rows[1].id
+        await wait("reset") { store.busy == nil && store.status.head == target && mainWindow?.attachedSheet == nil }
+        // Git leaves the folder of a submodule behind, which the commit has added in the complete test.
+        await wait("uncommitted changes are gone") { store.status.staged.isEmpty && store.status.unstaged.allSatisfy { $0.kind == .untracked } }
+
+        // The branch on the remote gets commits which are then replaced.
+        store.perform("prepare") { repo in
+            try await repo.reset(branch, to: head, mode: .hard)
+            try await repo.push(branch, to: PushTarget(remote: "origin", branch: "forced"), setUpstream: false, tags: false)
+            try await repo.reset(branch, to: target, mode: .hard)
+        }
+        await wait("remote is ahead") { store.busy == nil && store.refs.contains { $0.name == "origin/forced" } && store.status.head == target }
+        store.pushRequest = PushRequest(branch: branch, target: PushTarget(remote: "origin", branch: "forced"))
+        await wait("push sheet") { mainWindow?.attachedSheet != nil }
+        // The option appears once the branches are compared.
+        func toggles() -> [NSSwitch] { views(NSSwitch.self).filter { $0.window == mainWindow?.attachedSheet } }
+        await wait("force option") { toggles().count == 3 }
+        toggles().max { $0.convert($0.bounds, to: nil).minY > $1.convert($1.bounds, to: nil).minY }?.performClick(nil)
+        await capture("27-force-push")
+        await clickMainButton()
+        await wait("force pushed") { store.busy == nil && store.refs.contains { $0.name == "origin/forced" && $0.target == target } }
+
+        // Remotes and tags
+        let path = store.repo.root.deletingLastPathComponent().appendingPathComponent("library.git").path
+        store.perform("add") { try await $0.addRemote("library", url: path) }
+        await wait("remote added") { store.remotes.contains("library") && store.busy == nil }
+        store.remoteRequest = RemoteRequest(name: "library")
+        await wait("remote sheet") { mainWindow?.attachedSheet != nil }
+        await capture("28-remote")
+        func fields(_ view: NSView?) -> [NSTextField] {
+            guard let view else { return [] }
+            return ((view as? NSTextField).map { $0.isEditable ? [$0] : [] } ?? []) + view.subviews.flatMap { fields($0) }
+        }
+        await wait("name of the remote is filled in") { fields(mainWindow?.attachedSheet?.contentView).contains { $0.stringValue == "library" } }
+        if let field = fields(mainWindow?.attachedSheet?.contentView).first(where: { $0.stringValue == "library" }) {
+            mainWindow?.attachedSheet?.makeFirstResponder(field)
+            field.currentEditor()?.selectAll(nil)
+            field.currentEditor()?.insertText("books")
+        } else { check(false, "name field") }
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        pressReturn()
+        await wait("remote renamed") { store.busy == nil && store.remotes.contains("books") && !store.remotes.contains("library") }
+        store.perform("tag") { repo in
+            try await repo.createTag("ui-tag", at: target)
+            try await repo.pushTag("ui-tag", to: "books")
+            try await repo.deleteTag("ui-tag", from: "books")
+            try await repo.deleteTag("ui-tag")
+        }
+        await wait("tags") { store.busy == nil && !store.refs.contains { $0.name == "ui-tag" } }
+        check(store.error == nil, "no error: \(store.error ?? "")")
+    }
+
     private static func windows(_ store: RepoStore) async {
         let preferences = host(PreferencesView(), L("Settings"))
         await capture("14-preferences", preferences)
@@ -345,16 +478,7 @@ enum UITest {
             field.currentEditor()?.insertText(parent.appendingPathComponent("library.git").path)
         }
         await capture("15-clone", clone)
-        if let size = clone.contentView?.bounds.size {
-            // The button in the lower right corner. The release is queued first, as pressing blocks until it arrives.
-            let point = NSPoint(x: size.width - 55, y: 40)
-            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-                if let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                                                  windowNumber: clone.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) {
-                    NSApp.postEvent(event, atStart: false)
-                }
-            }
-        }
+        if let width = clone.contentView?.bounds.width { await click(clone, NSPoint(x: width - 55, y: 40)) }
         await wait("cloned with the form", seconds: 15) { finished == parent.appendingPathComponent("library").path }
         clone.close()
 

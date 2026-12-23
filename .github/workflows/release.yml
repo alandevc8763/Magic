@@ -12,6 +12,9 @@ jobs:
       - uses: actions/checkout@v4
       - run: make test
       - run: scripts/release.sh "$GITHUB_REF_NAME"
-      - run: gh release create "$GITHUB_REF_NAME" build/Magic-*.zip --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+      # The release can have been published from a Mac already, while this job waited for a machine.
+      - run: |
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" ||
+            gh release create "$GITHUB_REF_NAME" build/Magic-*.zip --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}

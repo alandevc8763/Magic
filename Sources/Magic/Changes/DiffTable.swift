@@ -9,6 +9,7 @@ struct DiffTable: NSViewRepresentable {
     let actionTitle: String?
     @Binding var selection: Set<LineRef>
     let onApply: (Set<LineRef>) -> Void
+    let onDiscard: ((Set<LineRef>) -> Void)?
     @AppStorage(Preferences.Key.diffFontSize) private var fontSize = Preferences.defaultDiffFontSize
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -46,6 +47,7 @@ struct DiffTable: NSViewRepresentable {
         func update(_ new: DiffTable) {
             DiffCell.updateFont(size: new.fontSize)
             let changed = parent?.fontSize != new.fontSize || parent?.diff != new.diff || parent?.actionTitle != new.actionTitle
+                || (parent?.onDiscard == nil) != (new.onDiscard == nil)
             parent = new
             guard changed, let table else { return }
             table.rowHeight = max(DiffCell.rowHeight, 18)
@@ -82,9 +84,9 @@ struct DiffTable: NSViewRepresentable {
                 let cell = table.makeView(withIdentifier: id, owner: nil) as? HunkCell ?? HunkCell()
                 cell.identifier = id
                 let hunk = parent.diff.hunks[h]
-                cell.configure(hunk.header, action: parent.actionTitle) {
-                    parent.onApply(Set(hunk.lines.indices.map { LineRef(hunk: h, line: $0) }))
-                }
+                let lines = Set(hunk.lines.indices.map { LineRef(hunk: h, line: $0) })
+                cell.configure(hunk.header, action: parent.actionTitle, handler: { parent.onApply(lines) },
+                               discard: parent.onDiscard.map { discard in { discard(lines) } })
                 return cell
             case .line(let ref):
                 let id = NSUserInterfaceItemIdentifier("line")
@@ -120,17 +122,22 @@ final class CopyingTableView: NSTableView {
 final class HunkCell: NSTableCellView {
     private let label = NSTextField(labelWithString: "")
     private let button = NSButton(title: "", target: nil, action: nil)
+    private let discardButton = NSButton(title: L("Discard Hunk…"), target: nil, action: nil)
     private var action: (() -> Void)?
+    private var discard: (() -> Void)?
 
     init() {
         super.init(frame: .zero)
         label.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
         label.textColor = .secondaryLabelColor
-        button.bezelStyle = .inline
-        button.controlSize = .small
-        button.target = self
+        for button in [button, discardButton] {
+            button.bezelStyle = .inline
+            button.controlSize = .small
+            button.target = self
+        }
         button.action = #selector(run)
-        let stack = NSStackView(views: [button, label])
+        discardButton.action = #selector(runDiscard)
+        let stack = NSStackView(views: [button, discardButton, label])
         stack.spacing = 8
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
@@ -141,13 +148,16 @@ final class HunkCell: NSTableCellView {
     }
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
-    func configure(_ text: String, action title: String?, handler: @escaping () -> Void) {
+    func configure(_ text: String, action title: String?, handler: @escaping () -> Void, discard: (() -> Void)?) {
         label.stringValue = text
         button.isHidden = title == nil
         button.title = title ?? ""
         action = handler
+        discardButton.isHidden = discard == nil
+        self.discard = discard
     }
     @objc private func run() { action?() }
+    @objc private func runDiscard() { discard?() }
 
     override func draw(_ dirtyRect: NSRect) {
         NSColor.quaternaryLabelColor.setFill()

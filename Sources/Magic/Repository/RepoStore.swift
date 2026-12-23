@@ -72,6 +72,8 @@ final class RepoStore: ObservableObject {
     @Published var prompt: NamePrompt?
     @Published var topologyPrompt: TwoFieldPrompt?
     @Published var pushRequest: PushRequest?
+    @Published var resetRequest: ResetRequest?
+    @Published var remoteRequest: RemoteRequest?
     @Published var rebasePlan: RebasePlan?
     @Published var pluginOutput: PluginOutput?
     @Published var isFindingFile = false
@@ -315,6 +317,19 @@ final class RepoStore: ObservableObject {
         guard let (_, staged) = currentFile, let patch = workingDiff?.patch(selecting: lines, reverse: staged) else { return }
         perform(staged ? L("Unstage") : L("Stage")) { try await $0.applyToIndex(patch, reverse: staged) }
     }
+
+    /// Takes back a part of the unstaged changes of the current file.
+    func discardLines(_ lines: Set<LineRef>) {
+        guard let (file, staged) = currentFile, !staged, let diff = workingDiff, let patch = diff.patch(selecting: lines, reverse: true) else { return }
+        // All of a new file is the file itself, which can go to the Trash.
+        if file.kind == .untracked, lines.isSuperset(of: diff.changedLines) { discard([file]); return }
+        let count = lines.intersection(diff.changedLines).count
+        confirmation = Confirmation(title: L("Discard these lines?"), message: file.path + "\n" + L("Changed lines which are lost for good: \(count)"), button: L("Discard")) { [self] in
+            perform(L("Discard Changes")) { try await $0.discard(patch) }
+        }
+    }
+
+    func ignore(_ rules: [String], scope: IgnoreScope) { perform(L("Ignore")) { try $0.ignore(rules, scope: scope) } }
 
     func discard(_ files: [FileChange]) {
         let untracked = files.filter { $0.kind == .untracked }.count

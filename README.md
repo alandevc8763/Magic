@@ -24,7 +24,7 @@
 - **Precise commits**: Stage a file, a hunk or a single line, right next to the commit message
 - **File history and blame**: Follow a file across renames, and look behind any change
 - **Interactive rebase**: Drag to reorder, squash, reword or drop commits
-- **Everyday Git**: Branch, merge, cherry-pick, revert, stash, fetch, pull, and push to the remote and branch you choose
+- **Everyday Git**: Branch, merge, cherry-pick, revert, reset, stash, ignore, manage remotes and tags, fetch, pull, and push to the remote and branch you choose
 - **Submodules and worktrees**: Their state is in the sidebar, next to your branches
 - **Your own tools**: Plugins put your scripts into the toolbar and the menus
 
@@ -87,7 +87,8 @@ Press ⇧⌘O and type a part of a path. In blame, step back to the version befo
 
 - Magic asks before it discards changes, deletes a branch or a stash, or aborts a merge
 - Discarded untracked files go to the Trash. Discarded changes of tracked files cannot be restored
-- Magic never force pushes. If you rewrite commits you already pushed, push them from the terminal
+- A force push shows the commits it replaces, and is rejected if somebody has pushed others since
+- Resetting a branch, and discarding files, hunks or lines, tell you what is lost before anything happens
 - Plugins stay off until you enable them
 
 ## Plugins

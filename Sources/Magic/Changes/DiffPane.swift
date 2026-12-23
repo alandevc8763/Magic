@@ -15,6 +15,8 @@ enum StageAction {
 struct DiffPane: View {
     let diff: FileDiff?
     let action: StageAction?
+    /// `nil` if nothing can be discarded.
+    var onDiscard: ((Set<LineRef>) -> Void)?
     let onApply: (Set<LineRef>) -> Void
     @State private var selection: Set<LineRef> = []
 
@@ -27,6 +29,7 @@ struct DiffPane: View {
                         Text(changed.isEmpty ? action.hint : L("Changed lines selected: \(changed.count)"))
                             .font(.callout).foregroundStyle(.secondary)
                         Spacer()
+                        if let onDiscard { Button("Discard Lines…") { onDiscard(changed) }.disabled(changed.isEmpty) }
                         Button(action.linesTitle) { onApply(changed) }.disabled(changed.isEmpty)
                     }
                     .padding(.horizontal, 10).padding(.vertical, 6)
@@ -35,7 +38,7 @@ struct DiffPane: View {
                 if diff.hunks.isEmpty {
                     placeholder(diff.isBinary ? L("Binary file, no diff to show") : diff.header.isEmpty ? L("No differences") : L("Contents unchanged") + "\n\n" + diff.header.dropFirst().joined(separator: "\n"))
                 } else {
-                    DiffTable(diff: diff, actionTitle: action?.hunkTitle, selection: $selection, onApply: onApply)
+                    DiffTable(diff: diff, actionTitle: action?.hunkTitle, selection: $selection, onApply: onApply, onDiscard: onDiscard)
                 }
             } else {
                 placeholder(L("Select a file to see its diff"))

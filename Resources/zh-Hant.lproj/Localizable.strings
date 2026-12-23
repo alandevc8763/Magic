@@ -12,6 +12,8 @@
 "Abort" = "中止";
 "Abort…" = "中止…";
 "Action" = "動作";
+"Add Remote" = "新增遠端";
+"Add Remote…" = "新增遠端…";
 "Add Submodule" = "加入子模組";
 "Add Submodule…" = "加入子模組…";
 "Add" = "加入";
@@ -19,6 +21,7 @@
 "Added: " = "新增：";
 "Address" = "位址";
 "All Branches" = "所有分支";
+"All files %@" = "所有 %@ 檔案";
 "Amend last commit" = "修改上一筆（Amend）";
 "Applies the next time the history is loaded." = "下次載入歷史時生效。";
 "Apply and Keep" = "套用並保留";
@@ -39,6 +42,7 @@
 "Cannot run git" = "無法執行 git";
 "Changed files: %lld" = "變更的檔案：%lld";
 "Changed lines selected: %lld" = "已選取 %lld 行變更";
+"Changed lines which are lost for good: %lld" = "會永久遺失的變更行數：%lld";
 "Changes" = "變更";
 "Check for Updates…" = "檢查更新…";
 "Check Now" = "立即檢查";
@@ -57,6 +61,8 @@
 "Commit the staged changes (⌘↩)" = "提交已暫存的變更（⌘↩）";
 "Commit" = "提交";
 "Commits by Author" = "提交者統計";
+"Commits leaving the branch: %lld. The latest one is %@, note it down to find them again." = "會離開這個分支的提交：%lld。最新的一筆是 %@，記下來之後才找得回來。";
+"Commits removed from %@/%@: %lld" = "會從 %@/%@ 移除的提交：%lld";
 "Commits to pull, as of the last fetch: %lld" = "待拉取的提交（依上次擷取）：%lld";
 "Commits to push: %lld" = "待推送的提交：%lld";
 "Conflict" = "衝突";
@@ -88,7 +94,10 @@
 "Current Branch" = "目前分支";
 "Date" = "日期";
 "Default branch" = "預設分支";
+"Delete from %@…" = "從 %@ 刪除…";
 "Delete the branch “%@”?" = "要刪除分支「%@」嗎？";
+"Delete the tag “%@” from %@?" = "要將標籤「%@」從 %@ 刪除嗎？";
+"Delete the tag “%@”?" = "要刪除標籤「%@」嗎？";
 "Delete this stash?" = "要刪除這個 Stash 嗎？";
 "Delete" = "刪除";
 "Deleted" = "刪除";
@@ -97,20 +106,29 @@
 "Diff font size: %lld" = "差異字級：%lld";
 "Diff" = "差異";
 "Different commit" = "版本不同";
+"Discard and Reset" = "捨棄並重設";
 "Discard Changes" = "捨棄變更";
 "Discard changes?" = "要捨棄變更嗎？";
 "Discard Changes…" = "捨棄變更…";
+"Discard Hunk…" = "捨棄此區塊…";
+"Discard Lines…" = "捨棄選取的行…";
+"Discard them (hard)" = "捨棄（hard）";
+"Discard these lines?" = "要捨棄這些變更嗎？";
 "Discard" = "捨棄";
 "Downloading %@…" = "正在下載 %@…";
 "Drop" = "刪除";
+"Edit Remote" = "編輯遠端";
+"Edit…" = "編輯…";
 "Email" = "電子郵件";
 "Every %lld minutes" = "每 %lld 分鐘";
+"Everything in %@" = "%@ 裡的所有檔案";
 "Everything returns to the state before it began. Conflicts resolved since then are lost." = "會回到開始之前的狀態，過程中解決的衝突不會保留。";
 "Fast-forward only" = "只允許快轉";
 "Fetch from all remotes" = "從所有遠端擷取（Fetch）";
 "Fetch in the background" = "背景自動擷取";
 "Fetch" = "擷取";
 "File History" = "檔案歷史";
+"Files whose uncommitted changes are lost for good: %lld" = "未提交的變更會永久遺失的檔案：%lld";
 "Filter branches and tags" = "篩選分支與標籤";
 "Filter by name, path or branch" = "以名稱、路徑或分支篩選";
 "Find a file to see its history or blame (⇧⌘O)" = "尋找檔案，查看歷史或 Blame（⇧⌘O）";
@@ -119,6 +137,8 @@
 "Fixup, discard message" = "合併，捨棄訊息";
 "Folder name" = "資料夾名稱";
 "Folder" = "資料夾";
+"Force Push" = "強制推送";
+"Force push, and replace the commits on the remote" = "強制推送，並取代遠端的提交";
 "Formerly %@" = "原名 %@";
 "General" = "一般";
 "Git executable" = "Git 執行檔";
@@ -126,6 +146,8 @@
 "Git" = "Git";
 "HEAD leaves the current branch. Later commits are only kept if you create a branch for them." = "HEAD 會離開目前分支。之後的提交要另外建立分支才會保留。";
 "History" = "歷史";
+"Ignore on This Mac Only" = "只在這台 Mac 忽略";
+"Ignore" = "忽略";
 "In progress: %@" = "進行中：%@";
 "In progress: %@, conflicts: %lld" = "進行中：%@，有 %lld 個檔案衝突";
 "Include submodules" = "一併下載子模組";
@@ -135,8 +157,12 @@
 "Interactive Rebase from Here…" = "從這裡開始互動式 Rebase…";
 "Interactive Rebase" = "互動式 Rebase";
 "It cannot be restored from here afterwards." = "刪除後無法從這裡復原。";
+"It disappears for everybody using this remote. The tag in this repository stays." = "使用這個遠端的所有人都會看不到它。這個 repo 裡的標籤會保留。";
 "It is deleted from the working tree and the change is staged, so it takes effect with the next commit. Git refuses if it has uncommitted changes." = "會從工作目錄刪除並暫存這項變更，提交後才會生效。有未提交變更時 git 會拒絕。";
+"It is deleted from this repository only. Remotes which have the tag keep it." = "只會從這個 repo 刪除。遠端上的同名標籤會保留。";
 "Keep at least one commit." = "至少要保留一個提交。";
+"Keep, and stage them (soft)" = "保留並暫存（soft）";
+"Keep, but do not stage them (mixed)" = "保留但不暫存（mixed）";
 "Language" = "語言";
 "Later" = "稍後";
 "Latest %lld commits" = "最近 %lld 筆";
@@ -149,6 +175,7 @@
 "Magic %@ is ready." = "Magic %@ 已準備好。";
 "Magic is still working." = "Magic 還在執行指令。";
 "Magic is up to date." = "Magic 已是最新版本。";
+"Manage Remotes" = "管理遠端";
 "Manage Submodules" = "管理子模組";
 "Manage Worktrees" = "管理 worktree";
 "Mark as Resolved" = "標記為已解決";
@@ -170,6 +197,7 @@
 "OK" = "好";
 "Oldest first, drag to reorder. Squash and fixup put the changes into the previous commit kept." = "由舊到新排列，拖曳可調整順序。「合併」會把內容併入上一個保留的提交。";
 "Only the local branch is deleted. Git refuses to delete a branch which is not merged." = "只會刪除本機分支。尚未合併的分支會被 git 拒絕刪除。";
+"Only this repository forgets it, together with its remote branches in the sidebar. Nothing is deleted on the server." = "只有這個 repo 會移除它，以及側邊欄中它的遠端分支。伺服器上不會刪除任何東西。";
 "Open in New Tab" = "在新分頁開啟";
 "Open Plugins Folder" = "開啟外掛資料夾";
 "Open Repository…" = "開啟 repo…";
@@ -190,7 +218,9 @@
 "Pull" = "拉取";
 "Pull: %@" = "拉取（Pull）：%@";
 "Push all tags" = "推送所有標籤";
+"Push Tag" = "推送標籤";
 "Push the current branch to a remote of your choice (⇧⌘P)" = "選擇遠端並推送目前分支（⇧⌘P）";
+"Push to %@" = "推送到 %@";
 "Push" = "推送";
 "Push…" = "推送…";
 "Rebase Current Branch onto This…" = "把目前分支 Rebase 到這裡…";
@@ -207,6 +237,7 @@
 "Remote" = "遠端";
 "Remotes" = "遠端";
 "Remove from List" = "從清單移除";
+"Remove the remote “%@”?" = "要移除遠端「%@」嗎？";
 "Remove the submodule “%@”?" = "要移除子模組「%@」嗎？";
 "Remove this worktree?" = "要移除這個 worktree 嗎？";
 "Remove" = "移除";
@@ -214,6 +245,10 @@
 "Remove…" = "移除…";
 "Renamed" = "重新命名";
 "Repo" = "Repo";
+"Reset Branch" = "重設分支";
+"Reset to" = "重設到";
+"Reset “%@” to Here…" = "將「%@」重設到這裡…";
+"Reset" = "重設";
 "Resolve Conflict" = "解決衝突";
 "Revert Commit" = "建立還原提交（Revert）";
 "Run a plugin" = "執行外掛";
@@ -261,6 +296,7 @@
 "The downloaded update is not the expected app." = "下載的更新不是預期的 App。";
 "The first commit kept has no previous one to be squashed into." = "第一個保留的提交不能併入前一個提交。";
 "The folder %@ is deleted, the branch is kept. Git refuses if there are uncommitted changes." = "會刪除資料夾 %@，分支會保留。有未提交變更時 git 會拒絕。";
+"The push is rejected if somebody has pushed anything else since the last fetch." = "如果上次擷取後有人推送了其他內容，這次推送會被拒絕。";
 "The release has no app to download." = "這個版本沒有可下載的 App。";
 "The remote branch has commits you do not have: %lld. Pull or merge them first, or the push is rejected." = "遠端分支有你沒有的提交：%lld。請先拉取或合併，否則推送會被拒絕。";
 "The remote branch is up to date." = "遠端分支已是最新。";
@@ -301,4 +337,6 @@
 "Workspace" = "工作區";
 "Worktrees" = "Worktree";
 "You have version %@." = "目前版本是 %@。";
+"Your changes" = "你的變更";
+"“%@” is no longer the current branch." = "「%@」已不是目前分支。";
 "“%@” is pushed into the different branch “%@”." = "「%@」會推送到不同名稱的分支「%@」。";

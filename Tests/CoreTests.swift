@@ -226,6 +226,89 @@ func write(_ text: String, _ url: URL) throws { try Data(text.utf8).write(to: ur
     try await run("/usr/bin/codesign", ["--verify", "--strict", app.path])
 }
 
+@MainActor func everyday() async throws {
+    let (repo, git, url) = try await makeRepository("everyday 日常")
+    let file = url.appendingPathComponent("f")
+    var ids: [ObjectID] = []
+    for text in ["1", "2", "3"] {
+        try write(text + "\n", file)
+        try await repo.stage([FileChange(path: "f", kind: .untracked)])
+        try await repo.commit(message: text, amend: false)
+        ids.append(try await repo.status().head!)
+    }
+    func content() throws -> String { try String(contentsOf: file, encoding: .utf8) }
+    let lost = try await repo.commitsLost(byResettingTo: ids[0])
+    equal(lost, 2, "commits lost by a reset")
+    try await repo.reset("main", to: ids[1], mode: .soft)
+    var status = try await repo.status()
+    equal([status.head, nil], [ids[1], nil], "soft reset moves the branch")
+    equal([status.staged.count, status.unstaged.count], [1, 0], "soft reset keeps the changes staged")
+    try await repo.reset("main", to: ids[0], mode: .mixed)
+    status = try await repo.status()
+    equal([status.staged.count, status.unstaged.count], [0, 1], "mixed reset keeps the changes")
+    equal(try content(), "3\n", "mixed reset keeps the file")
+    try write("untracked", url.appendingPathComponent("new"))
+    try await repo.reset("main", to: ids[2], mode: .hard)
+    status = try await repo.status()
+    equal([status.head?.description, "\(status.changeCount)", try content()], [ids[2].description, "1", "3\n"], "hard reset, forward again")
+    check(FileManager.default.fileExists(atPath: url.appendingPathComponent("new").path), "hard reset keeps untracked files")
+    try await git.run(["switch", "--quiet", "--create", "other"])
+    do { try await repo.reset("main", to: ids[0], mode: .hard); check(false, "reset of another branch") } catch { check(error is ResetError, "reset of another branch") }
+    status = try await repo.status()
+    equal(status.head, ids[2], "nothing is reset")
+
+    // Remotes and tags
+    let first = temporary.appendingPathComponent("everyday-1.git").path, second = temporary.appendingPathComponent("everyday-2.git").path
+    for path in [first, second] { try await git.run(["init", "--bare", "--quiet", path]) }
+    try await repo.addRemote("server", url: first)
+    try await repo.push("other", to: PushTarget(remote: "server", branch: "other"), setUpstream: true, tags: false)
+    try await repo.editRemote("server", newName: "公司", url: second)
+    var remotes = try await repo.remotes()
+    let address = try await repo.fetchURL(of: "公司")
+    equal(remotes + [address], ["公司", second], "renamed and with another address")
+    status = try await repo.status()
+    equal(status.upstream, "公司/other", "the upstream follows the new name")
+    do { try await repo.addRemote("公司", url: first); check(false, "remote exists") } catch { check(true, "remote exists") }
+    try await repo.createTag("v1", at: ids[0])
+    try await repo.pushTag("v1", to: "公司")
+    let server = GitRunner(directory: URL(fileURLWithPath: second))
+    var tags = try await server.text(["tag"])
+    equal(tags, "v1", "one tag is pushed")
+    try await repo.deleteTag("v1", from: "公司")
+    tags = try await server.text(["tag"])
+    var local = try await git.text(["tag"])
+    equal([tags, local], ["", "v1"], "deleted from the remote only")
+    try await repo.deleteTag("v1")
+    local = try await git.text(["tag"])
+    equal(local, "", "deleted")
+    try await repo.removeRemote("公司")
+    remotes = try await repo.remotes()
+    equal(remotes, [], "remote removed")
+}
+
+@MainActor func ignoring() async throws {
+    let (repo, git, url) = try await makeRepository("ignore")
+    let names = ["a[1]*.log", "#odd", "!odd", "dir/sub/x.tmp", "dir/keep.txt", "end ", "back\\slash", "檔 案.txt", "a1.log"]
+    try FileManager.default.createDirectory(at: url.appendingPathComponent("dir/sub"), withIntermediateDirectories: true)
+    for name in names { try write("x", url.appendingPathComponent(name)) }
+    func untracked() async throws -> Set<String> { Set(try await repo.status().unstaged.map(\.path)) }
+    try write("# mine", url.appendingPathComponent(".gitignore"))
+    let single = names.filter { !$0.hasPrefix("dir") && $0 != "a1.log" }
+    try repo.ignore(single.map(IgnoreRule.file), scope: .repository)
+    try repo.ignore(single.map(IgnoreRule.file), scope: .repository)
+    var left = try await untracked()
+    equal(left, [".gitignore", "a1.log", "dir/sub/x.tmp", "dir/keep.txt"], "exactly the chosen files are ignored")
+    let text = try String(contentsOf: url.appendingPathComponent(".gitignore"), encoding: .utf8)
+    check(text.hasPrefix("# mine\n/") && text.split(separator: "\n").count == single.count + 1, "rules are added once, on their own lines")
+    try repo.ignore([IgnoreRule.folder(of: "dir/sub/x.tmp")!, IgnoreRule.fileExtension(of: "a1.log")!], scope: .local)
+    left = try await untracked()
+    equal(left, [".gitignore", "dir/keep.txt"], "a folder and an extension, only here")
+    let shared = try String(contentsOf: url.appendingPathComponent(".gitignore"), encoding: .utf8)
+    equal(shared, text, "the shared file is unchanged")
+    check(IgnoreRule.folder(of: "x") == nil && IgnoreRule.fileExtension(of: "Makefile") == nil, "no folder, no extension")
+    _ = git
+}
+
 @MainActor func pushing() async throws {
     equal(PushTarget(upstream: "a/b/c", remotes: ["a", "a/b"]), PushTarget(remote: "a/b", branch: "c"), "remote with a slash")
     let (repo, git, url) = try await makeRepository("push 推送")
@@ -274,10 +357,32 @@ func write(_ text: String, _ url: URL) throws { try Data(text.utf8).write(to: ur
     try await git.run(["reset", "--hard", "HEAD~1"])
     try await commit("3")
     comparison = try await repo.comparePush(of: "main", to: valid)
-    equal(comparison, PushComparison(ahead: 1, behind: 1, isNewBranch: false), "diverged")
+    equal([comparison.ahead, comparison.behind], [1, 1], "diverged")
+    equal(comparison.remoteHead?.description, head, "remote commit compared with")
+    check(comparison.replaced.count == 1 && comparison.replaced[0].contains(" 2 ("), "commits a force push would remove")
     do { try await repo.push("main", to: valid, setUpstream: false, tags: false); check(false, "never forced") } catch { check(true, "never forced") }
     let kept = try await remote("backup", "refs/heads/review/主線")
     equal(kept, head, "remote commits are kept")
+
+    // Somebody pushes, and a fetch in the background notices it, after the user has seen the comparison.
+    let other2 = temporary.appendingPathComponent("push-other")
+    try await git.run(["clone", "--quiet", "--branch", valid.branch, temporary.appendingPathComponent("push-backup.git").path, other2.path])
+    let colleague = GitRunner(directory: other2)
+    try await colleague.run(["-c", "user.name=C", "-c", "user.email=c@example.com", "commit", "--quiet", "--allow-empty", "-m", "colleague"])
+    try await colleague.run(["push", "--quiet"])
+    try await repo.fetch("backup")
+    let theirs = try await remote("backup", "refs/heads/review/主線")
+    do {
+        try await repo.push("main", to: valid, setUpstream: false, tags: false, replacing: comparison.remoteHead)
+        check(false, "commits not seen are not replaced")
+    } catch { check(true, "commits not seen are not replaced") }
+    let survived = try await remote("backup", "refs/heads/review/主線")
+    equal(survived, theirs, "the commit of the colleague is kept")
+    comparison = try await repo.comparePush(of: "main", to: valid)
+    equal(comparison.behind, 2, "both commits are shown now")
+    try await repo.push("main", to: valid, setUpstream: false, tags: false, replacing: comparison.remoteHead)
+    let forced = try await remote("backup", "refs/heads/review/主線"), own = try await git.text(["rev-parse", "HEAD"])
+    equal(forced, own, "force push")
     try await git.run(["remote", "set-url", "origin", "https://me:secret@example.com/a.git"])
     let address = try await repo.pushURL(of: "origin")
     equal(address, "https://me@example.com/a.git", "password is not shown")
@@ -393,6 +498,39 @@ func write(_ text: String, _ url: URL) throws { try Data(text.utf8).write(to: ur
             // Latin-1 content is shown byte for byte, exactly as decoded here.
             equal(actual.filter(ids.contains), expected, "\(name) reverse=\(reverse) round \(round)")
         }
+    }
+}
+
+/// Discards random lines and compares the file with the lines which have to be left.
+@MainActor func partialDiscarding(_ name: String, old: String?, new: String?, encoding: String.Encoding = .utf8) async throws {
+    let (repo, git, url) = try await makeRepository("discard " + name)
+    let path = "f 檔.txt", file = url.appendingPathComponent(path)
+    try write("k\n", url.appendingPathComponent("keep"))
+    if let old { try old.data(using: encoding)!.write(to: file) }
+    try await git.run(["add", "-A"])
+    try await git.run(["commit", "--quiet", "-m", "base"])
+    for round in 0..<8 {
+        if let new { try new.data(using: encoding)!.write(to: file) } else { try? FileManager.default.removeItem(at: file) }
+        guard let change = try await repo.status().unstaged.first else { check(false, "\(name): no change"); return }
+        let diff = try await repo.diff(of: change, staged: false)
+        let all = diff.changedLines
+        let selection = round == 0 ? all : all.filter { _ in Bool.random() }
+        guard let patch = diff.patch(selecting: selection, reverse: true) else { continue }
+        var expected: [String] = []
+        for (h, hunk) in diff.hunks.enumerated() {
+            for (l, line) in hunk.lines.enumerated() {
+                let discarded = selection.contains(LineRef(hunk: h, line: l))
+                if line.kind == .context || (line.kind == .added && !discarded) || (line.kind == .removed && discarded) { expected.append(line.text) }
+            }
+        }
+        do { try await repo.discard(patch) } catch { check(false, "discard \(name): \(error.localizedDescription)"); return }
+        let data = FileManager.default.fileExists(atPath: file.path) ? try Data(contentsOf: file) : Data()
+        var actual = data.split(separator: 0x0A, omittingEmptySubsequences: false).map { String(data: $0, encoding: encoding)! }
+        if actual.last == "" { actual.removeLast() }
+        let ids = Set(diff.hunks.flatMap { $0.lines.map(\.text) })
+        equal(actual.filter(ids.contains), expected, "discard \(name) round \(round)")
+        let staged = try await repo.status().staged.count
+        equal(staged, 0, "discarding leaves the index alone")
     }
 }
 
@@ -593,12 +731,20 @@ do {
         group.addTask { try await projectState() }
         group.addTask { try await pushing() }
         group.addTask { try await updating() }
+        group.addTask { try await everyday() }
+        group.addTask { try await ignoring() }
         group.addTask { try await partialStaging("modified", old: base, new: changed) }
         group.addTask { try await partialStaging("crlf", old: base.replacingOccurrences(of: "\n", with: "\r\n"),
                                                  new: changed.replacingOccurrences(of: "\n", with: "\r\n")) }
         group.addTask { try await partialStaging("added", old: nil, new: "a\nb\nc\nd\n") }
         group.addTask { try await partialStaging("deleted", old: "a\nb\nc\nd\n", new: nil) }
         group.addTask { try await partialStaging("latin1", old: "caf\u{e9}\nb\nc\n", new: "caf\u{e8}\nb\nna\u{ef}ve\nc\n", encoding: .isoLatin1) }
+        group.addTask { try await partialDiscarding("modified", old: base, new: changed) }
+        group.addTask { try await partialDiscarding("crlf", old: base.replacingOccurrences(of: "\n", with: "\r\n"),
+                                                 new: changed.replacingOccurrences(of: "\n", with: "\r\n")) }
+        group.addTask { try await partialDiscarding("added", old: nil, new: "a\nb\nc\nd\n") }
+        group.addTask { try await partialDiscarding("deleted", old: "a\nb\nc\nd\n", new: nil) }
+        group.addTask { try await partialDiscarding("latin1", old: "caf\u{e9}\nb\nc\n", new: "caf\u{e8}\nb\nna\u{ef}ve\nc\n", encoding: .isoLatin1) }
         try await group.waitForAll()
     }
 } catch {

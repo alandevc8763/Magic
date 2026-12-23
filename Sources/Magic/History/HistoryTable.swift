@@ -153,6 +153,11 @@ struct HistoryTable: NSViewRepresentable {
                     try await $0.detach(at: id)
                 }
             })
+            if let branch = store.status.branch, id != store.status.head {
+                menu.addItem(ClosureMenuItem(L("Reset “\(branch)” to Here…"), enabled: idle && store.operation == nil) {
+                    store.resetRequest = ResetRequest(branch: branch, commit: id, subject: commit.subject)
+                })
+            }
             menu.addItem(.separator())
             let isMerge = commit.parents.count > 1
             menu.addItem(ClosureMenuItem(L("Cherry-Pick onto Current Branch"), enabled: idle && !isMerge) {
