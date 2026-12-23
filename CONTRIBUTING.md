@@ -24,7 +24,7 @@ Sources/
     Plugins/      Loading and running plugins
     Settings/     Preferences and language
     Shared/       Helpers
-Resources/        Info.plist and the texts of each language
+Resources/        Info.plist, icon and the texts of each language
 Tests/            CoreTests for GitCore, UITest for the app
 scripts/          Build, tests and the made-up repository
 docs/             Plugin format and pictures
@@ -42,3 +42,7 @@ docs/             Plugin format and pictures
 English is the key. SwiftUI looks up the literals of its own views; wrap every other text in `L("…")`. Add the translation to `Resources/zh-Hant.lproj/Localizable.strings`. `make strings` reports what is missing or unused.
 
 Keep `README.md` and `README_TW.md` in step. `scripts/uitest.sh en <directory>` takes the pictures.
+
+## Icon
+
+Edit `Resources/AppIcon.svg`, then run `scripts/make-icon.sh`.

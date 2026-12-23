@@ -1,4 +1,5 @@
 <div align="center">
+  <img src="Resources/AppIcon.svg" alt="" width="160">
   <h1>Magic</h1>
   <p><b>Git for your Mac. Native, fast, and all in one window.</b></p>
   <p>English · <a href="README_TW.md">繁體中文</a></p>

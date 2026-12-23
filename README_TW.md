@@ -1,4 +1,5 @@
 <div align="center">
+  <img src="Resources/AppIcon.svg" alt="" width="160">
   <h1>Magic</h1>
   <p><b>Mac 上的 Git 工具。原生、快速，一個視窗就夠。</b></p>
   <p><a href="README.md">English</a> · 繁體中文</p>

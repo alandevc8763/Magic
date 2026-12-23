@@ -39,7 +39,7 @@ fi
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp Resources/Info.plist "$app/Contents/Info.plist"
-cp -R Resources/*.lproj "$app/Contents/Resources/"
+cp -R Resources/*.lproj Resources/AppIcon.icns "$app/Contents/Resources/"
 swiftc "${flags[@]}" "${link[@]}" -parse-as-library -module-name Magic -o "$app/Contents/MacOS/Magic" "${sources[@]}"
 # Its own settings, so that a test never touches those of the app.
 [[ $target == uitest ]] && plutil -replace CFBundleIdentifier -string app.magic.mac.uitest "$app/Contents/Info.plist"

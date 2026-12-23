@@ -33,7 +33,7 @@ struct RootView: View {
 
     private var welcome: some View {
         VStack(spacing: 18) {
-            Image(systemName: "arrow.triangle.branch").font(.system(size: 44)).foregroundStyle(.tint)
+            Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 112, height: 112).accessibilityHidden(true)
             Text(verbatim: "Magic").font(.largeTitle.bold())
             Text("Git for your Mac").foregroundStyle(.secondary)
             if let error { Text(error).foregroundStyle(.red).multilineTextAlignment(.center).textSelection(.enabled) }
@@ -51,9 +51,10 @@ struct RootView: View {
                     .buttonStyle(.plain)
                     .contextMenu { Button("Remove from List") { Recents.remove(item); recents = Recents.paths } }
                 }
-                .frame(width: 460, height: 280).clipShape(RoundedRectangle(cornerRadius: 8))
+                .frame(width: 460).frame(maxHeight: 280).clipShape(RoundedRectangle(cornerRadius: 8))
             }
         }
+        .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 

@@ -4,6 +4,7 @@
 <dict>
     <key>CFBundleDevelopmentRegion</key><string>en</string>
     <key>CFBundleExecutable</key><string>Magic</string>
+    <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundleIdentifier</key><string>app.magic.mac</string>
     <key>CFBundleName</key><string>Magic</string>
     <key>CFBundlePackageType</key><string>APPL</string>

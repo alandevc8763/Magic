@@ -277,9 +277,13 @@ enum UITest {
         await wait("cloned with the form", seconds: 15) { finished == parent.appendingPathComponent("library").path }
         clone.close()
 
+        let welcome = host(RootView(path: .constant(nil)).frame(width: 900, height: 560), "Magic")
+        await capture("16-welcome", welcome)
+        welcome.close()
+
         NSApp.appearance = NSAppearance(named: .aqua)
         store.section = .history
-        await capture("16-light")
+        await capture("17-light")
     }
 }
 #endif
