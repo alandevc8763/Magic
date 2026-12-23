@@ -1,0 +1,100 @@
+<div align="center">
+  <h1>Magic</h1>
+  <p><b>Git for your Mac. Native, fast, and all in one window.</b></p>
+  <p>English · <a href="README_TW.md">繁體中文</a></p>
+  <p>
+    <img src="https://img.shields.io/badge/macOS-14%2B-black?style=flat-square" alt="macOS 14 or newer">
+    <img src="https://img.shields.io/badge/Swift-5-orange?style=flat-square" alt="Swift 5">
+    <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL_v3-blue?style=flat-square" alt="GPL v3"></a>
+  </p>
+</div>
+
+<p align="center">
+  <img src="docs/images/en/history.png" alt="The commit history in Magic" width="1000">
+</p>
+
+**Mac + Git = Magic.** See where your branches went, stage exactly the lines you mean, and commit, without a stack of dialogs. Magic runs the `git` you already have, so your configuration, hooks and credentials keep working.
+
+## Features
+
+- **History at a glance**: A colored graph of every branch, with search by subject, author or SHA
+- **Fast on big repositories**: The first commits show in about 0.1 s, even when 100,000 are loaded
+- **Precise commits**: Stage a file, a hunk or a single line, right next to the commit message
+- **File history and blame**: Follow a file across renames, and look behind any change
+- **Interactive rebase**: Drag to reorder, squash, reword or drop commits
+- **Everyday Git**: Branch, merge, cherry-pick, revert, stash, fetch, pull and push
+- **Submodules and worktrees**: Their state is in the sidebar, next to your branches
+- **Your own tools**: Plugins put your scripts into the toolbar and the menus
+
+## Install
+
+Magic needs macOS 14 or newer and the Command Line Tools (`xcode-select --install`). It is built on your Mac, which takes about a minute.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/alandevc8763/Magic/main/install.sh | bash
+```
+
+Run the same command to update. To uninstall, move `Magic.app` to the Trash.
+
+<details>
+<summary><b>Options</b></summary>
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/alandevc8763/Magic/main/install.sh | bash -s -- --lang zh-Hant
+```
+
+| Option | Meaning |
+| --- | --- |
+| `--lang en` | English, the default of a new installation |
+| `--lang zh-Hant` | Traditional Chinese |
+| `--lang system` | The language of macOS |
+| `--prefix DIRECTORY` | Where to put the app. Default: `/Applications` |
+
+You can change the language later in **Settings > General**.
+
+</details>
+
+## Using Magic
+
+### Commit what you mean
+
+<img src="docs/images/en/changes.png" alt="Staging a hunk" width="1000">
+
+Click **Stage Hunk**, or select lines in the diff to stage only those. Edits you make elsewhere show up by themselves.
+
+### Find out why a line is there
+
+<img src="docs/images/en/blame.png" alt="Blame of a file" width="1000">
+
+Press ⇧⌘O and type a part of a path. In blame, step back to the version before a change, as often as you need.
+
+### Shortcuts
+
+| Keys | Action |
+| --- | --- |
+| ⌘1, ⌘2 | Changes, History |
+| ⌘↩ | Commit |
+| ⇧⌘F, ⇧⌘L, ⇧⌘P | Fetch, Pull, Push |
+| ⇧⌘B | Create a branch |
+| ⇧⌘O | Find a file |
+| ⇧⌘N | Clone |
+| ⌘R | Refresh |
+
+## Safe by Default
+
+- Magic asks before it discards changes, deletes a branch or a stash, or aborts a merge
+- Discarded untracked files go to the Trash. Discarded changes of tracked files cannot be restored
+- Magic never force pushes. If you rewrite commits you already pushed, push them from the terminal
+- Plugins stay off until you enable them
+
+## Plugins
+
+A plugin is a script and a small description. **Settings > Plugins** creates one to start from, and [docs/plugins.md](docs/plugins.md) explains the format.
+
+## Contributing
+
+[CONTRIBUTING.md](CONTRIBUTING.md) has the structure of the project, and how to build and test it.
+
+## License
+
+[GPL-3.0](LICENSE)
