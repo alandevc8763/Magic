@@ -87,8 +87,10 @@ extension GitRepository {
         try Data((todo.joined(separator: "\n") + "\n").utf8).write(to: todoFile)
 
         let base = try await git.text(["rev-list", "--parents", "-1", first.description]).split(separator: " ").dropFirst().first
-        let runner = GitRunner(directory: root, environment: ["GIT_SEQUENCE_EDITOR": "cp " + Self.shellQuoted(todoFile.path)])
-        try await runner.run(["rebase", "--interactive", "--no-autosquash", "--empty=keep"] + (base.map { [String($0)] } ?? ["--root"]))
+        let runner = git.adding(["GIT_SEQUENCE_EDITOR": "cp " + Self.shellQuoted(todoFile.path)])
+        try await undoable(.rebase, "") {
+            try await runner.run(["rebase", "--interactive", "--no-autosquash", "--empty=keep"] + (base.map { [String($0)] } ?? ["--root"]))
+        }
     }
 
     static func shellQuoted(_ text: String) -> String { "'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'" }

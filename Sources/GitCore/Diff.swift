@@ -26,6 +26,9 @@ public struct FileDiff: Sendable, Equatable {
     public var header: [String] = []
     public var hunks: [DiffHunk] = []
     public var isBinary = false
+    /// Both versions of a picture.
+    public var images: FileImages?
+    public var ignoresSpace = false
     private var isUTF8 = true
 
     public init() {}
@@ -95,6 +98,8 @@ public struct FileDiff: Sendable, Equatable {
     /// Creates a patch containing only the selected changes.
     /// - Parameter reverse: The patch is going to be applied with `--reverse`, i.e. to unstage.
     public func patch(selecting selection: Set<LineRef>, reverse: Bool) -> Data? {
+        // Its context can differ from both files.
+        guard !ignoresSpace else { return nil }
         let all = changedLines
         let chosen = selection.intersection(all)
         guard !chosen.isEmpty else { return nil }

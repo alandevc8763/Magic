@@ -12,8 +12,18 @@ pictures=${2:-$work/pictures}
 mkdir -p "$pictures"
 pictures=$(cd "$pictures" && pwd)
 
-export GIT_ALLOW_PROTOCOL=file
+# A run which was stopped leaves the plug-in enabled. The test has its own settings, those of Magic are not touched.
+id=$(plutil -extract CFBundleIdentifier raw build/UITest.app/Contents/Info.plist)
+[[ $id != "$(plutil -extract CFBundleIdentifier raw Resources/Info.plist)" ]] || { echo "The test must not use the settings of Magic." >&2; exit 1; }
+defaults delete "$id" enabledPlugins 2>/dev/null || true
+
+export GIT_ALLOW_PROTOCOL=file:http
+# Never the keychain of whoever runs the test.
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0=
 scripts/demo-repo.py "$work"
+scripts/test-server.py "$work" "$work/port" &
+server=$!
+trap 'kill "$server" 2>/dev/null; rm -rf "$work"' EXIT
 
 # Off, as the test decides when to fetch. UITEST_ONLY=timer waits for the app to do it with the default setting.
 fetch="-fetchMinutes 0"

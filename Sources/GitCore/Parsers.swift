@@ -119,7 +119,12 @@ enum Parsers {
                 if let unstaged = change(codes[1]) { result.unstaged.append(unstaged) }
             case "u":
                 let parts = record.split(separator: " ", maxSplits: 10, omittingEmptySubsequences: false)
-                if parts.count == 11 { result.conflicts.append(FileChange(path: String(parts[10]), kind: .conflicted)) }
+                guard parts.count == 11 else { continue }
+                var file = FileChange(path: String(parts[10]), kind: .conflicted)
+                // The modes of the common version, ours and theirs.
+                file.isDeletedByUs = parts[4] == "000000"
+                file.isDeletedByThem = parts[5] == "000000"
+                result.conflicts.append(file)
             case "?":
                 result.unstaged.append(FileChange(path: String(record.dropFirst(2)), kind: .untracked))
             default: break

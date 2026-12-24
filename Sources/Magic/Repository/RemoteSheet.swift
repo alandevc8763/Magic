@@ -53,6 +53,6 @@ struct RemoteSheet: View {
             }
             return
         }
-        store.perform(L("Edit Remote"), usesRemote: true) { try await $0.editRemote(old, newName: newName, url: changed ? newURL : nil) }
+        store.perform(L("Edit Remote"), usesRemote: true, cancellable: false) { try await $0.editRemote(old, newName: newName, url: changed ? newURL : nil) }
     }
 }

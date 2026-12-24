@@ -48,11 +48,11 @@ extension GitRepository {
 
     /// - Parameter submodule: `nil` updates all.
     public func updateSubmodule(_ submodule: Submodule?) async throws {
-        try await git.run(["submodule", "update", "--init", "--recursive"] + (submodule.map { ["--", $0.path] } ?? []))
+        try await remoteGit().run(["submodule", "update", "--init", "--recursive"] + (submodule.map { ["--", $0.path] } ?? []))
     }
     public func syncSubmodules() async throws { try await git.run(["submodule", "sync", "--recursive"]) }
     public func addSubmodule(url: String, path: String) async throws {
-        try await git.run(["submodule", "add", "--", url] + (path.isEmpty ? [] : [path]))
+        try await remoteGit().run(["submodule", "add", "--", url] + (path.isEmpty ? [] : [path]))
     }
     /// Refused by git if the submodule has local changes.
     public func removeSubmodule(_ submodule: Submodule) async throws {
@@ -111,12 +111,13 @@ public enum GitGlobal {
     private static var git: GitRunner { GitRunner(directory: FileManager.default.homeDirectoryForCurrentUser) }
 
     /// Cancelling terminates git, which removes the incomplete clone.
-    public static func clone(_ options: CloneOptions, progress: @escaping @Sendable (String) -> Void) async throws {
+    /// - Parameter environment: Further variables, such as those of an `AskPassServer`.
+    public static func clone(_ options: CloneOptions, environment: [String: String] = [:], progress: @escaping @Sendable (String) -> Void) async throws {
         var arguments = ["clone", "--progress"]
         if options.includesSubmodules { arguments.append("--recurse-submodules") }
         if options.depth > 0 { arguments.append("--depth=\(options.depth)") }
         if !options.branch.isEmpty { arguments.append("--branch=\(options.branch)") }
-        try await git.run(arguments + ["--", options.url, options.destination], progress: progress)
+        try await git.adding(environment).forRemote().run(arguments + ["--", options.url, options.destination], progress: progress)
     }
 
     public static func version() async throws -> String { try await git.text(["--version"]) }

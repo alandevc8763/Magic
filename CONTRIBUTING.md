@@ -19,6 +19,7 @@ Sources/
     History/      Commit graph and details
     Projects/     List of the repositories opened before
     Changes/      Staging, diff and commit
+    Undo/         List of the states which can be restored
     Files/        File history, blame and file search
     Rebase/       Interactive rebase
     Topology/     Submodules and worktrees

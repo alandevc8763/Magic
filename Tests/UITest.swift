@@ -32,7 +32,7 @@ enum UITest {
     }
 
     private static func check(_ condition: Bool, _ name: String) {
-        print(condition ? "ok   \(name)" : "FAIL \(name)")
+        print(condition ? "ok   \(name)" : "FAIL \(name.replacingOccurrences(of: "\n", with: " / "))")
         if !condition { failures += 1 }
     }
 
@@ -102,6 +102,16 @@ enum UITest {
         if ProcessInfo.processInfo.environment["UITEST_ONLY"].map({ ["remote", "timer"].contains($0) }) == true {
             await wait("history") { store.rows.count > 50 && store.status.head != nil && store.busy == nil }
             await remoteNews(store)
+            return
+        }
+        if ProcessInfo.processInfo.environment["UITEST_ONLY"] == "review" {
+            await wait("history") { store.rows.count > 50 && store.status.head != nil && store.busy == nil }
+            await review(store)
+            return
+        }
+        if ProcessInfo.processInfo.environment["UITEST_ONLY"] == "access" {
+            await wait("history") { store.rows.count > 50 && store.status.head != nil && store.busy == nil }
+            await access(store)
             return
         }
         if ProcessInfo.processInfo.environment["UITEST_ONLY"] == "everyday" {
@@ -233,6 +243,8 @@ enum UITest {
         await plugins(store)
         await everyday(store)
         await remoteNews(store)
+        await access(store)
+        await review(store)
         await shortcuts(store)
         await windows(store)
         await projects(store)
@@ -422,12 +434,193 @@ enum UITest {
         check(store.remoteNews.contains { $0.name == "origin/main" && $0.newCommits == 2 } && store.remoteNews.contains { $0.isNewBranch }, "commits and a branch: \(store.remoteNews)")
         check(!store.refs.contains { $0.name == "origin/feature/widgets" }, "deleted remote branch is forgotten")
         check(store.refs.contains { $0.fullName == "refs/heads/feature/widgets" }, "local branch stays")
-        check(store.error == nil, "no error")
+        check(store.error == nil, "no error: \(store.error ?? "")")
         await capture("30-remote-news")
         store.pull(.fastForward)
         await wait("pulled") { store.busy == nil && store.status.behind == 0 && !store.remoteNews.contains { $0.name == "origin/main" } }
         store.remoteNews = []
         check(usesTimer || Preferences.fetchMinutes == 0, "can be turned off")
+    }
+
+    /// The ways to show a diff, and undoing.
+    private static func review(_ store: RepoStore) async {
+        let root = store.repo.root, git = GitRunner(directory: root), keys = [Preferences.Key.splitsDiff, Preferences.Key.ignoresSpace]
+        keys.forEach { UserDefaults.standard.removeObject(forKey: $0) }
+        defer { keys.forEach { UserDefaults.standard.removeObject(forKey: $0) } }
+        func put(_ name: String, _ text: String) throws { try Data(text.utf8).write(to: root.appendingPathComponent(name)) }
+        func picture(_ color: NSColor, _ side: Int) -> Data {
+            let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                          colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+            color.setFill()
+            NSBezierPath(ovalIn: NSRect(x: 8, y: 8, width: side - 16, height: side - 16)).fill()
+            NSGraphicsContext.restoreGraphicsState()
+            return bitmap.representation(using: .png, properties: [:])!
+        }
+        let code = "func forecast(for place: Place) -> Forecast {\n    let zone = place.timeZone\n    let wind = speed.rounded()\n    if wind > 50 {\n        warn(\"Storm\")\n    }\n    return Forecast(zone: zone, wind: wind)\n}\n"
+        do {
+            try await git.run(["reset", "--quiet", "--hard"]); try await git.run(["clean", "--quiet", "--force", "-d"])
+            try put("review.swift", code); try picture(.systemOrange, 160).write(to: root.appendingPathComponent("sun.png"))
+            try await git.run(["add", "."])
+            try await git.run(["-c", "user.name=Lina", "-c", "user.email=lina@example.com", "commit", "--quiet", "-m", "Warn about storms"])
+            try put("review.swift", code.replacingOccurrences(of: "speed.rounded()", with: "gusts.rounded(.up)").replacingOccurrences(of: "wind > 50", with: "wind > 75")
+                .replacingOccurrences(of: "        warn", with: "      warn").replacingOccurrences(of: "    return", with: "    log(wind)\n    return"))
+            try picture(.systemBlue, 220).write(to: root.appendingPathComponent("sun.png"))
+        } catch { check(false, "files: \(error.localizedDescription)"); return }
+        store.section = .changes
+        store.refresh()
+        await wait("two changes") { store.busy == nil && store.status.unstaged.count == 2 }
+        store.unstagedSelection = ["review.swift"]
+        await wait("diff") { store.workingDiff?.changedLines.count == 7 }
+        await capture("35-line-changes")
+        func table() -> NSTableView? { views(CopyingTableView.self).first }
+        let rows = table()?.numberOfRows ?? 0
+        UserDefaults.standard.set(true, forKey: Preferences.Key.splitsDiff)
+        await wait("side by side") { (table()?.numberOfRows ?? 0) < rows && (table()?.numberOfRows ?? 0) > 0 }
+        // A pair is staged with both of its lines.
+        if let table = table() {
+            table.selectRowIndexes([3], byExtendingSelection: false)
+            await capture("36-side-by-side")
+            let window = table.window
+            let frame = window?.frame ?? .zero
+            window?.setContentSize(NSSize(width: 1000, height: 640))
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            check(abs(table.tableColumns[0].width - (table.enclosingScrollView?.contentSize.width ?? 0)) < 1, "fits after resizing")
+            window?.setFrame(frame, display: true)
+        }
+        UserDefaults.standard.set(true, forKey: Preferences.Key.ignoresSpace)
+        await wait("white space is ignored") { store.workingDiff?.ignoresSpace == true && store.workingDiff?.changedLines.count == 5 }
+        await capture("37-ignore-space")
+        UserDefaults.standard.set(false, forKey: Preferences.Key.ignoresSpace)
+        UserDefaults.standard.set(false, forKey: Preferences.Key.splitsDiff)
+        await wait("white space is shown") { store.workingDiff?.changedLines.count == 7 }
+        store.unstagedSelection = ["sun.png"]
+        await wait("pictures") { store.workingDiff?.images?.old != nil && store.workingDiff?.images?.new != nil }
+        await capture("38-picture")
+
+        // Discard, and bring it back with the sheet.
+        store.discard(store.status.unstaged)
+        store.confirmation?.action()
+        store.confirmation = nil
+        await wait("discarded") { store.busy == nil && store.status.changeCount == 0 }
+        NSApp.activate(ignoringOtherApps: true)
+        mainWindow?.makeKeyAndOrderFront(nil)
+        await wait("window for the shortcut") { NSApp.isActive && mainWindow?.isKeyWindow == true && mainWindow?.attachedSheet == nil }
+        press("z", 6, [.command, .option])
+        await wait("undo sheet") { mainWindow?.attachedSheet != nil }
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        await capture("39-undo-discard")
+        pressReturn()
+        await wait("changes are back") { store.busy == nil && store.status.unstaged.count == 2 && mainWindow?.attachedSheet == nil }
+
+        guard let head = store.status.head, let branch = store.status.branch, store.rows.count > 3 else { check(false, "history"); return }
+        let target = store.rows[2].id
+        store.perform("reset") { try await $0.reset(branch, to: target, mode: .hard) }
+        // Git leaves the folder of a submodule which is not in the older commit.
+        await wait("reset to an older commit") {
+            store.busy == nil && store.status.head == target && !(store.status.staged + store.status.unstaged).contains { $0.path != "ext/library/" }
+        }
+        store.isUndoing = true
+        await wait("undo sheet") { mainWindow?.attachedSheet != nil }
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        await capture("40-undo-reset")
+        pressReturn()
+        await wait("reset is undone") { store.busy == nil && store.status.head == head && store.status.unstaged.count == 2 }
+
+        // The message of a commit can be used again.
+        store.stage(store.status.unstaged)
+        await wait("staged") { store.busy == nil && store.status.staged.count == 2 }
+        store.message = "Warn later"
+        store.commit()
+        await wait("committed") { store.busy == nil && store.status.changeCount == 0 && store.message.isEmpty }
+        let point = try? await store.repo.restorePoints().first
+        if let point { store.undo(point) }
+        await wait("commit is undone") { store.busy == nil && store.status.head == head && store.status.staged.count == 2 && store.message == "Warn later" }
+        store.message = ""
+        check(store.error == nil, "no error: \(store.error ?? "")")
+        _ = try? await git.run(["reset", "--quiet", "--hard"])
+        store.refresh()
+        await wait("clean") { store.status.changeCount == 0 }
+    }
+
+    /// A server which hangs, one which wants a password, and one which is not known.
+    private static func access(_ store: RepoStore) async {
+        let folder = store.repo.root.deletingLastPathComponent(), git = GitRunner(directory: store.repo.root)
+        guard let port = try? String(contentsOf: folder.appendingPathComponent("port"), encoding: .utf8) else { check(false, "test server"); return }
+        let server = "http://127.0.0.1:\(port)/"
+        func use(_ url: String) async {
+            do { try await git.run(["remote", "set-url", "origin", url]) } catch { check(false, "address: \(error.localizedDescription)") }
+        }
+        let original = (try? await store.repo.fetchURL(of: "origin")) ?? ""
+        do {
+            // The other tests can have added remotes, which would be fetched as well.
+            for remote in store.remotes where remote != "origin" { try await store.repo.removeRemote(remote) }
+            try await GitRunner(directory: folder.appendingPathComponent("remote.git")).run(["update-server-info"])
+        } catch { check(false, "remotes: \(error.localizedDescription)") }
+        store.error = nil
+
+        await use(server + "hang.git")
+        store.fetchInBackground()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // Takes over from the one in the background, which hangs as well.
+        store.fetch()
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        check(store.busy != nil && store.canCancel, "hanging fetch can be cancelled")
+        NSApp.activate(ignoringOtherApps: true)
+        mainWindow?.makeKeyAndOrderFront(nil)
+        await capture("31-cancel")
+        press(".", 47, .command)
+        await wait("cancelled", seconds: 3) { store.busy == nil }
+        check(store.error == nil && store.fetchProblem == nil, "cancelling is no error: \(store.error ?? "")")
+
+        await use(server + "remote.git")
+        store.fetchInBackground()
+        await wait("failure in the background is shown") { store.fetchProblem?.needsSignIn == true }
+        check(store.error == nil && store.signIn.requests.isEmpty, "nothing is asked in the background")
+        await capture("32-fetch-problem")
+
+        func fields(_ view: NSView?) -> [NSTextField] {
+            guard let view else { return [] }
+            return ((view as? NSTextField).map { $0.isEditable ? [$0] : [] } ?? []) + view.subviews.flatMap(fields)
+        }
+        func signIn(_ password: String) async {
+            store.fetch()
+            await wait("sign-in sheet") { fields(mainWindow?.attachedSheet?.contentView).count == 2 }
+            for (field, text) in zip(fields(mainWindow?.attachedSheet?.contentView), ["mei", password]) {
+                mainWindow?.attachedSheet?.makeFirstResponder(field)
+                (field.currentEditor() as? NSTextView)?.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+                try? await Task.sleep(nanoseconds: 150_000_000)
+            }
+        }
+        await signIn("wrong")
+        pressReturn()
+        await wait("wrong password is an error") { store.busy == nil && store.error != nil }
+        store.error = nil
+        await wait("alert is closed") { mainWindow?.attachedSheet == nil }
+        await signIn("secret")
+        await capture("33-sign-in")
+        pressReturn()
+        await wait("signed in") { store.busy == nil && store.fetchProblem == nil && store.lastFetch != nil && mainWindow?.attachedSheet == nil }
+        check(store.error == nil, "no error: \(store.error ?? "")")
+
+        store.fetch()
+        await wait("asked again") { mainWindow?.attachedSheet != nil }
+        store.signIn.refuse()
+        await wait("refused") { store.busy == nil && mainWindow?.attachedSheet == nil }
+        check(store.error == nil, "refusing is no error: \(store.error ?? "")")
+
+        // What ssh asks, with the program ssh would start.
+        let question = "The authenticity of host 'git.example.com (192.0.2.7)' can't be established.\nED25519 key fingerprint is SHA256:Wd0y3Zl4vQ8cX1fJ7mNpR2sTuVbA6eKhG9iLoYxEzQk.\nThis key is not known by any other names.\nAre you sure you want to continue connecting (yes/no/[fingerprint])? "
+        let environment = store.signIn.environment(), program = Bundle.main.executablePath
+        let answer = Task { try await GitRunner(directory: folder, executable: program, environment: environment).run([question]) }
+        await wait("unknown server") { mainWindow?.attachedSheet != nil }
+        await capture("34-unknown-server")
+        await clickMainButton()
+        await wait("sheet is closed") { mainWindow?.attachedSheet == nil }
+        check((try? await answer.value) == Data("yes\n".utf8), "trusted")
+        await use(original)
+        store.refresh()
     }
 
     /// Used instead of opening a real terminal.
@@ -513,8 +706,8 @@ enum UITest {
         let isRow = (mainWindow?.attachedSheet?.contentView?.bounds.height ?? 0) < 300
         await click(x: isRow ? 428 : 37, fromTop: isRow ? 138 : 196)
         await capture("26-reset-hard")
-        await clickMainButton()
         let target = store.rows[1].id
+        await clickMainButton()
         await wait("reset") { store.busy == nil && store.status.head == target && mainWindow?.attachedSheet == nil }
         // Git leaves the folder of a submodule behind, which the commit has added in the complete test.
         await wait("uncommitted changes are gone") { store.status.staged.isEmpty && store.status.unstaged.allSatisfy { $0.kind == .untracked } }

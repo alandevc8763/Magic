@@ -14,6 +14,7 @@ struct FileTarget: Hashable {
 struct FileInspectorView: View {
     @ObservedObject var store: RepoStore
     let target: FileTarget
+    @AppStorage(Preferences.Key.ignoresSpace) private var ignoresSpace = false
     @State private var history: [FileRevision] = []
     @State private var selected: ObjectID?
     @State private var diff: FileDiff?
@@ -51,9 +52,10 @@ struct FileInspectorView: View {
             }
         }
         .task(id: LoadKey(target: target, head: store.status.head)) { await load() }
-        .task(id: selected) { await loadDiff() }
+        .task(id: DiffKey(id: selected, ignoresSpace: ignoresSpace)) { await loadDiff() }
     }
 
+    private struct DiffKey: Hashable { let id: ObjectID?, ignoresSpace: Bool }
     private struct LoadKey: Hashable { let target: FileTarget, head: ObjectID? }
 
     private var historyView: some View {
@@ -140,7 +142,7 @@ struct FileInspectorView: View {
 
     private func loadDiff() async {
         guard let item = history.first(where: { $0.id == selected }) else { diff = nil; return }
-        let result = try? await store.repo.diff(of: item.change, in: item.id)
+        let result = try? await store.repo.diff(of: item.change, in: item.id, ignoringSpace: ignoresSpace)
         if !Task.isCancelled { diff = result }
     }
 }

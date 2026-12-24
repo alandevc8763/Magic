@@ -25,6 +25,8 @@
 - **File history and blame**: Follow a file across renames, and look behind any change
 - **Interactive rebase**: Drag to reorder, squash, reword or drop commits
 - **Everyday Git**: Branch, merge, cherry-pick, revert, reset, stash, ignore, manage remotes and tags, fetch, pull, and push to the remote and branch you choose
+- **Undo**: Bring back discarded changes, and undo a commit, reset, merge, rebase, pull or deleted branch
+- **Clear diffs**: Changed parts within a line, side by side, without white space, and pictures before and after
 - **Submodules and worktrees**: Their state is in the sidebar, next to your branches
 - **Your own tools**: Plugins put your scripts into the toolbar and the menus
 
@@ -78,6 +80,8 @@ Press ⇧⌘O and type a part of a path. In blame, step back to the version befo
 | ⌘1, ⌘2 | Changes, History |
 | ⌘↩ | Commit |
 | ⇧⌘F, ⇧⌘L, ⇧⌘P | Fetch, Pull, Push |
+| ⌘. | Cancel a fetch, pull or push |
+| ⌥⌘Z | Undo a discard, commit, reset, merge or rebase |
 | ⇧⌘B | Create a branch |
 | ⇧⌘O | Find a file |
 | ⌃⌘T | Open the folder in your terminal. Choose the app in Settings > General |
@@ -88,10 +92,14 @@ Press ⇧⌘O and type a part of a path. In blame, step back to the version befo
 
 Magic fetches from the remotes of open repositories every 15 minutes, and tells you about new commits and branches at the top of the window. It never merges anything by itself. Remote branches which have been deleted on the server disappear from the sidebar, your local branches stay. Change the interval or turn it off in **Settings > General**.
 
+A remote which wants a password, or a server SSH does not know yet, is asked about in a window. Magic itself saves no passwords: git keeps them in the macOS keychain unless you have configured it differently. If fetching in the background fails, a message at the top of the window says so. A server which stops answering is given up after about a minute.
+
 ## Safe by Default
 
 - Magic asks before it discards changes, deletes a branch or a stash, or aborts a merge
-- Discarded untracked files go to the Trash. Discarded changes of tracked files cannot be restored
+- Before it discards, commits, resets, merges, rebases, pulls or deletes a branch, a tag or a stash, Magic saves the current state. **Undo** (⌥⌘Z) brings it back, and can be undone as well. Remotes are never changed by it
+- The last 50 states are kept for 30 days inside the repository, under `refs/magic/undo`. So a discarded password is still in `.git`. **Clear List…** in the undo window forgets the states, and git deletes their contents when it next cleans up, usually after two weeks. `git log --all` shows the states in the list. A push of branches or tags does not include them, `git push --mirror` does
+- Discarded untracked files go to the Trash as well. Those over 100 MB are only there
 - A force push shows the commits it replaces, and is rejected if somebody has pushed others since
 - Resetting a branch, and discarding files, hunks or lines, tell you what is lost before anything happens
 - Plugins stay off until you enable them

@@ -5,6 +5,7 @@ struct RepoView: View {
     @StateObject var store: RepoStore
     let openPath: @MainActor (String) -> Void
     @Environment(\.openWindow) private var openWindow
+    @AppStorage(Preferences.Key.ignoresSpace) private var ignoresSpace = false
     @AppStorage(Preferences.Key.pullMode) private var pullMode = Preferences.PullMode.fastForward
 
     var body: some View {
@@ -14,6 +15,7 @@ struct RepoView: View {
             VStack(spacing: 0) {
                 if let operation = store.operation { OperationBanner(store: store, operation: operation) }
                 if !store.remoteNews.isEmpty { RemoteNewsBanner(store: store) }
+                if let problem = store.fetchProblem { FetchProblemBanner(store: store, problem: problem) }
                 switch store.section {
                 case .changes: ChangesView(store: store)
                 case .history: HistoryView(store: store)
@@ -40,6 +42,9 @@ struct RepoView: View {
         .sheet(item: $store.rebasePlan) { RebaseView(store: store, plan: $0) }
         .sheet(item: $store.pluginOutput) { PluginOutputSheet(output: $0) }
         .sheet(isPresented: $store.isFindingFile) { FileFinder(store: store) }
+        .sheet(isPresented: $store.isUndoing) { UndoSheet(store: store) }
+        .onChange(of: ignoresSpace) { store.reloadDiffs() }
+        .signInSheet(store.signIn)
         .onAppear { store.openRepository = openPath }
     }
 
@@ -58,6 +63,9 @@ struct RepoView: View {
             UpdateButton()
             if let busy = store.busy {
                 HStack(spacing: 6) { ProgressView().controlSize(.small); Text(busy).font(.callout).foregroundStyle(.secondary) }
+                if store.canCancel {
+                    Button { store.cancel() } label: { Label("Cancel", systemImage: "xmark.circle") }.help("Cancel: \(busy) (⌘.)")
+                }
             }
             Button { store.fetch() } label: { Label("Fetch", systemImage: "arrow.triangle.2.circlepath") }
                 .help("Fetch from all remotes").disabled(store.busy != nil || store.remotes.isEmpty)
@@ -75,6 +83,8 @@ struct RepoView: View {
                 .help("Create Branch").disabled(store.busy != nil)
             Button { store.newStash() } label: { Label("Stash", systemImage: "tray.and.arrow.down") }
                 .help("Stash changes").disabled(store.busy != nil || store.status.changeCount == 0)
+            Button { store.isUndoing = true } label: { Label("Undo", systemImage: "arrow.uturn.backward") }
+                .help("Undo a discard, reset, merge, rebase or commit (⌥⌘Z)").disabled(store.busy != nil)
             Button { store.isFindingFile = true } label: { Label("Find File", systemImage: "doc.text.magnifyingglass") }
                 .help("Find a file to see its history or blame (⇧⌘O)")
             TerminalButton(folder: store.repo.root.path).help("Open this folder in the terminal (⌃⌘T)")

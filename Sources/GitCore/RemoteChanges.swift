@@ -16,29 +16,45 @@ public struct RemoteBranchChange: Hashable, Sendable, Identifiable {
     }
 }
 
+public struct FetchResult: Sendable {
+    /// The remote branches which are new or have new commits.
+    public var changes: [RemoteBranchChange] = []
+    /// Also set if only one of several remotes has failed, or if the fetch was cancelled.
+    public var failure: Error?
+    public init(changes: [RemoteBranchChange] = [], failure: Error? = nil) {
+        self.changes = changes
+        self.failure = failure
+    }
+}
+
 extension GitRepository {
     /// Fetches from all remotes, and forgets the remote branches which are gone there.
     /// - Parameter asking: False fails instead of asking for a password, for a fetch nobody has requested.
-    /// - Returns: The remote branches which are new or have new commits.
     @discardableResult
-    public func fetch(asking: Bool = true) async throws -> [RemoteBranchChange] {
+    public func fetch(asking: Bool = true) async throws -> FetchResult {
         let before = try await remoteBranches(), remotes = try await remotes()
-        func remote(of name: String) -> String? { PushTarget(upstream: name, remotes: remotes)?.remote }
+        @Sendable func remote(of name: String) -> String? { PushTarget(upstream: name, remotes: remotes)?.remote }
         let known = Set(before.keys.compactMap(remote))
-        let quiet = ["GIT_ASKPASS": "/usr/bin/false", "SSH_ASKPASS_REQUIRE": "never", "GCM_INTERACTIVE": "never"]
         let arguments = ["fetch", "--all"] + (try await canPrune() ? ["--prune"] : [])
-        var failure: Error?
-        do { try await GitRunner(directory: root, environment: asking ? [:] : quiet).run(arguments) } catch {
-            // The other remotes have been fetched, even if one cannot be reached.
-            if asking { throw error }
-            failure = error
-        }
+        let runner = try await remoteGit(asking: asking)
+        var result = FetchResult()
+        do {
+            // Nobody is there to cancel a fetch in the background, whatever it hangs in.
+            if asking { try await runner.run(arguments) } else { try await runner.run(arguments + ["--progress"], silenceLimit: 120) }
+        } catch { result.failure = error }
+        // The other remotes have been fetched, even if one cannot be reached. This is told after cancelling, too.
+        result.changes = try await Task { [before] in
+            try await self.changes(since: before) { name in remote(of: name).map(known.contains) ?? false }
+        }.value
+        return result
+    }
 
+    private func changes(since before: [String: ObjectID], isKnown: (String) -> Bool) async throws -> [RemoteBranchChange] {
         var changes: [RemoteBranchChange] = []
         for (name, target) in try await remoteBranches().sorted(by: { $0.key < $1.key }) where before[name] != target {
             guard let old = before[name] else {
                 // Everything is new when a remote is fetched for the first time, which is not worth telling.
-                if let remote = remote(of: name), known.contains(remote) {
+                if isKnown(name) {
                     changes.append(RemoteBranchChange(name: name, target: target, newCommits: 0, isNewBranch: true))
                 }
                 continue
@@ -47,7 +63,6 @@ extension GitRepository {
             let count = Int(try await git.text(["rev-list", "--count", "\(old)..\(target)", "--"])) ?? 0
             if count > 0 { changes.append(RemoteBranchChange(name: name, target: target, newCommits: count, isNewBranch: false)) }
         }
-        if let failure, changes.isEmpty { throw failure }
         return changes
     }
 

@@ -96,7 +96,7 @@ struct Sidebar: View {
         return row(ref, icon: "tag").contextMenu {
             Group {
                 ForEach(store.remotes, id: \.self) { remote in
-                    Button("Push to \(remote)") { store.perform(L("Push Tag")) { try await $0.pushTag(name, to: remote) } }
+                    Button("Push to \(remote)") { store.perform(L("Push Tag"), usesRemote: true) { try await $0.pushTag(name, to: remote) } }
                 }
                 Divider()
                 Button("Delete…") {
@@ -104,7 +104,7 @@ struct Sidebar: View {
                 }
                 ForEach(store.remotes, id: \.self) { remote in
                     Button("Delete from \(remote)…") {
-                        store.confirm(L("Delete the tag “\(name)” from \(remote)?"), L("It disappears for everybody using this remote. The tag in this repository stays."), button: L("Delete")) {
+                        store.confirm(L("Delete the tag “\(name)” from \(remote)?"), L("It disappears for everybody using this remote. The tag in this repository stays."), button: L("Delete"), usesRemote: true) {
                             try await $0.deleteTag(name, from: remote)
                         }
                     }
@@ -127,7 +127,7 @@ struct Sidebar: View {
             Button("Apply and Keep") { store.perform(L("Apply Stash")) { try await $0.stashApply(stash) } }
             Divider()
             Button("Delete…") {
-                store.confirm(L("Delete this stash?"), stash.message + "\n" + L("It cannot be restored from here afterwards."), button: L("Delete")) { try await $0.stashDrop(stash) }
+                store.confirm(L("Delete this stash?"), stash.message + "\n" + L("You can bring this back with Undo for 30 days."), button: L("Delete")) { try await $0.stashDrop(stash) }
             }
         }
     }

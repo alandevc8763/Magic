@@ -17,11 +17,16 @@ public struct GitRepository: Sendable {
                              commonDirectory: URL(fileURLWithPath: common, relativeTo: URL(fileURLWithPath: url.path, isDirectory: true)).standardizedFileURL)
     }
 
-    private init(root: URL, gitDirectory: URL, commonDirectory: URL) {
+    private init(root: URL, gitDirectory: URL, commonDirectory: URL, git: GitRunner? = nil) {
         self.root = root
         self.gitDirectory = gitDirectory
         self.commonDirectory = commonDirectory
-        git = GitRunner(directory: root)
+        self.git = git ?? GitRunner(directory: root)
+    }
+
+    /// The same repository, whose commands get further variables, such as those of an `AskPassServer`.
+    public func adding(_ environment: [String: String]) -> GitRepository {
+        GitRepository(root: root, gitDirectory: gitDirectory, commonDirectory: commonDirectory, git: git.adding(environment))
     }
 
     // MARK: Reading
@@ -118,18 +123,47 @@ public struct GitRepository: Sendable {
     private static let patchOptions = ["--patch", "--no-color", "--no-ext-diff", "--no-textconv",
                                        "--src-prefix=a/", "--dst-prefix=b/", "-U3", "-M"]
 
-    public func diff(of file: FileChange, in id: ObjectID) async throws -> FileDiff {
-        FileDiff(try await git.run(["--literal-pathspecs"] + Self.show + Self.patchOptions + [id.description, "--"] + file.allPaths,
-                                   readOnly: true))
+    /// - Parameter ignoringSpace: Hides changes of white space. No part of such a diff can be staged.
+    public func diff(of file: FileChange, in id: ObjectID, ignoringSpace: Bool = false) async throws -> FileDiff {
+        let options: [String] = Self.show + Self.patchOptions + (ignoringSpace ? ["--ignore-all-space"] : [])
+        var diff = FileDiff(try await git.run(["--literal-pathspecs"] + options + [id.description, "--"] + file.allPaths, readOnly: true))
+        diff.ignoresSpace = ignoringSpace
+        if diff.isBinary, FileImages.isImage(file.path) {
+            async let old = blob("\(id)^:" + (file.originalPath ?? file.path)), new = blob("\(id):" + file.path)
+            diff.images = await FileImages(old: old, new: new)
+        }
+        return diff
     }
 
-    public func diff(of file: FileChange, staged: Bool) async throws -> FileDiff {
+    public func diff(of file: FileChange, staged: Bool, ignoringSpace: Bool = false) async throws -> FileDiff {
+        let space = ignoringSpace ? ["--ignore-all-space"] : []
+        var diff: FileDiff
         if file.kind == .untracked {
-            return FileDiff(try await git.run(["diff", "--no-index"] + Self.patchOptions + ["--", "/dev/null", file.path],
+            diff = FileDiff(try await git.run(["diff", "--no-index"] + Self.patchOptions + ["--", "/dev/null", file.path],
                                               readOnly: true, acceptedExitCodes: [0, 1]))
+        } else {
+            let options: [String] = (staged ? ["--cached"] : []) + Self.patchOptions + space
+            diff = FileDiff(try await git.run(["--literal-pathspecs", "diff"] + options + ["--"] + file.allPaths, readOnly: true))
+            diff.ignoresSpace = ignoringSpace
         }
-        return FileDiff(try await git.run(["--literal-pathspecs", "diff"] + (staged ? ["--cached"] : []) + Self.patchOptions
-                                          + ["--"] + file.allPaths, readOnly: true))
+        if diff.isBinary, FileImages.isImage(file.path) {
+            let before = file.originalPath ?? file.path
+            if staged {
+                async let old = blob("HEAD:" + before), new = blob(":" + file.path)
+                diff.images = await FileImages(old: old, new: new)
+            } else {
+                let url = root.appendingPathComponent(file.path)
+                let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+                diff.images = FileImages(old: file.kind == .untracked ? nil : await blob(":" + before), new: size <= FileImages.sizeLimit ? try? Data(contentsOf: url) : nil)
+            }
+        }
+        return diff
+    }
+
+    /// The contents of a file in a version, `nil` if it does not exist there or is too big to be shown.
+    private func blob(_ name: String) async -> Data? {
+        guard let size = Int((try? await git.text(["cat-file", "-s", name])) ?? ""), size <= FileImages.sizeLimit else { return nil }
+        return try? await git.run(["cat-file", "blob", name], readOnly: true)
     }
 
     public func headMessage() async throws -> String {
@@ -154,19 +188,31 @@ public struct GitRepository: Sendable {
 
     /// Tracked files are restored from the index. Untracked files exist nowhere else, so they go to the Trash.
     public func discard(_ files: [FileChange]) async throws {
-        for file in files where file.kind == .untracked {
-            try FileManager.default.trashItem(at: root.appendingPathComponent(file.path), resultingItemURL: nil)
+        let untracked = files.filter { $0.kind == .untracked }
+        try await undoable(.discard, files.count == 1 ? files[0].path : "", isDestructive: true, movesHead: false,
+                           paths: files.flatMap(\.allPaths), untracked: untracked.map(\.path)) {
+            for file in untracked { try FileManager.default.trashItem(at: root.appendingPathComponent(file.path), resultingItemURL: nil) }
+            try await withPaths(["restore", "--worktree"], files.filter { $0.kind != .untracked })
         }
-        try await withPaths(["restore", "--worktree"], files.filter { $0.kind != .untracked })
     }
 
+    /// Taking the side which has deleted the file deletes it.
     public func resolve(_ file: FileChange, useOurs: Bool) async throws {
+        // "<mode> <object> <stage>\t<path>"; stage 2 is ours, 3 is theirs.
+        let versions = Parsers.fields(try await git.run(["--literal-pathspecs", "ls-files", "--unmerged", "-z", "--", file.path], readOnly: true))
+        guard versions.contains(where: { $0.split(separator: "\t")[0].hasSuffix(useOurs ? " 2" : " 3") }) else {
+            try await git.run(["--literal-pathspecs", "rm", "--quiet", "--force", "--", file.path])
+            return
+        }
         try await git.run(["--literal-pathspecs", "checkout", useOurs ? "--ours" : "--theirs", "--", file.path])
         try await stage([file])
     }
 
     public func commit(message: String, amend: Bool) async throws {
-        try await git.run(["commit", "--file=-"] + (amend ? ["--amend"] : []), input: Data(message.utf8))
+        func run() async throws { try await git.run(["commit", "--file=-"] + (amend ? ["--amend"] : []), input: Data(message.utf8)) }
+        // Without its merge, a commit finishing one could not be undone properly. The merge as a whole can.
+        guard ongoingOperation() == nil else { return try await run() }
+        try await undoable(amend ? .amend : .commit, String(message.prefix { $0 != "\n" }), hasFiles: false, run)
     }
 
     // MARK: Branches and history
@@ -179,12 +225,17 @@ public struct GitRepository: Sendable {
         try await git.run(["switch", "--create", name] + (id.map { [$0.description] } ?? []))
     }
     /// Refused by git unless the branch is merged.
-    public func deleteBranch(_ name: String) async throws { try await git.run(["branch", "--delete", "--", name]) }
+    public func deleteBranch(_ name: String) async throws {
+        let upstream = try? await git.text(["rev-parse", "--abbrev-ref", name + "@{upstream}"])
+        try await undoable(.deleteBranch, name, deleting: "refs/heads/" + name, object: try await git.text(["rev-parse", "refs/heads/" + name]), upstream: upstream) {
+            try await git.run(["branch", "--delete", "--", name])
+        }
+    }
     public func createTag(_ name: String, at id: ObjectID) async throws { try await git.run(["tag", "--", name, id.description]) }
-    public func merge(_ name: String) async throws { try await git.run(["merge", "--no-edit", name]) }
-    public func rebase(onto name: String) async throws { try await git.run(["rebase", name]) }
-    public func cherryPick(_ id: ObjectID) async throws { try await git.run(["cherry-pick", id.description]) }
-    public func revert(_ id: ObjectID) async throws { try await git.run(["revert", "--no-edit", id.description]) }
+    public func merge(_ name: String) async throws { try await undoable(.merge, name) { try await git.run(["merge", "--no-edit", name]) } }
+    public func rebase(onto name: String) async throws { try await undoable(.rebase, name) { try await git.run(["rebase", name]) } }
+    public func cherryPick(_ id: ObjectID) async throws { try await undoable(.cherryPick, id.short) { try await git.run(["cherry-pick", id.description]) } }
+    public func revert(_ id: ObjectID) async throws { try await undoable(.revert, id.short) { try await git.run(["revert", "--no-edit", id.description]) } }
     public func abort(_ operation: OngoingOperation) async throws { try await git.run([operation.rawValue, "--abort"]) }
     public func resume(_ operation: OngoingOperation) async throws { try await git.run([operation.rawValue, "--continue"]) }
 
@@ -195,18 +246,33 @@ public struct GitRepository: Sendable {
     }
     public func stashApply(_ stash: Stash) async throws { try await git.run(["stash", "apply", stash.selector]) }
     public func stashPop(_ stash: Stash) async throws { try await git.run(["stash", "pop", stash.selector]) }
-    public func stashDrop(_ stash: Stash) async throws { try await git.run(["stash", "drop", stash.selector]) }
+    public func stashDrop(_ stash: Stash) async throws {
+        try await undoable(.dropStash, stash.message, deleting: "stash", object: stash.target.description) { try await git.run(["stash", "drop", stash.selector]) }
+    }
 
     // MARK: Remotes
 
     public enum PullMode: Sendable { case fastForward, merge, rebase }
     public func pull(_ mode: PullMode) async throws {
-        let option: String
-        switch mode {
-        case .fastForward: option = "--ff-only"
-        case .merge: option = "--no-rebase"
-        case .rebase: option = "--rebase"
+        let branch = try await git.text(["symbolic-ref", "--quiet", "--short", "HEAD"], acceptedExitCodes: [0, 1])
+        let remote = try await git.text(["config", "--get", "branch.\(branch).remote"], acceptedExitCodes: [0, 1])
+        guard try await remotes().contains(remote) else {
+            // Nothing to download, or not set up: git explains what is missing.
+            let option = mode == .fastForward ? "--ff-only" : mode == .merge ? "--no-rebase" : "--rebase"
+            try await git.run(["pull", "--no-edit", option])
+            return
         }
-        try await git.run(["pull", "--no-edit", option])
+        try await fetch(remote)
+        try Task.checkCancellation()
+        // Only the download can be cancelled. Terminating git here would leave the working tree half updated.
+        try await Task {
+            try await undoable(.pull, branch) {
+                switch mode {
+                case .fastForward: try await git.run(["merge", "--ff-only", "@{upstream}"])
+                case .merge: try await git.run(["merge", "--no-edit", "@{upstream}"])
+                case .rebase: try await git.run(["rebase"])
+                }
+            }
+        }.value
     }
 }

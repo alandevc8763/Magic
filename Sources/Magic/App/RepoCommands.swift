@@ -18,6 +18,8 @@ struct RepoCommands: Commands {
             Button("History") { run { $0.section = .history } }.keyboardShortcut("2")
             Divider()
             Button("Refresh") { run { $0.refresh() } }.keyboardShortcut("r")
+            Button("Undo…") { run { $0.isUndoing = true } }.keyboardShortcut("z", modifiers: [.command, .option])
+            Button("Cancel Command") { run { $0.cancel() } }.keyboardShortcut(".", modifiers: .command)
             Button("Fetch") { run { $0.fetch() } }.keyboardShortcut("f", modifiers: [.command, .shift])
             Button("Pull") {
                 run { store in

@@ -13,7 +13,9 @@ struct ResetSheet: View {
     @ObservedObject var store: RepoStore
     let request: ResetRequest
     @State private var mode = ResetMode.mixed
-    @State private var lost = 0
+    /// `nil` until it is known.
+    @State private var lost: Int?
+    @State private var isUnknown = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -30,13 +32,17 @@ struct ResetSheet: View {
                 // Return does not press the button when there is something to lose.
                 if losesChanges {
                     Button("Discard and Reset", role: .destructive, action: reset).tint(.red).buttonStyle(.borderedProminent).disabled(store.busy != nil)
+                } else if isUnknown {
+                    Button("Reset Anyway", role: .destructive, action: reset).disabled(store.busy != nil)
                 } else {
-                    Button("Reset", action: reset).keyboardShortcut(.defaultAction).disabled(store.busy != nil)
+                    Button("Reset", action: reset).keyboardShortcut(.defaultAction).disabled(store.busy != nil || lost == nil)
                 }
             }
         }
         .formStyle(.grouped).frame(width: 540).fixedSize(horizontal: false, vertical: true)
-        .task { lost = (try? await store.repo.commitsLost(byResettingTo: request.commit)) ?? 0 }
+        .task {
+            do { lost = try await store.repo.commitsLost(byResettingTo: request.commit) } catch { isUnknown = true }
+        }
     }
 
     /// Untracked files are kept by git.
@@ -45,12 +51,17 @@ struct ResetSheet: View {
 
     private var notes: some View {
         VStack(alignment: .leading, spacing: 4) {
-            if lost > 0 {
-                Text("Commits leaving the branch: \(lost). The latest one is \(store.status.head?.short ?? ""), note it down to find them again.").textSelection(.enabled)
+            if isUnknown {
+                Label("It could not be determined which commits leave the branch. The latest one is \(store.status.head?.short ?? ""), note it down to find them again.", systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange).textSelection(.enabled)
+            }
+            if let lost, lost > 0 {
+                Text("Commits leaving the branch: \(lost). The latest one is \(store.status.head?.short ?? "").").textSelection(.enabled)
             }
             if losesChanges {
-                Label("Files whose uncommitted changes are lost for good: \(changes)", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
+                Label("Files whose uncommitted changes are discarded: \(changes)", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
             }
+            Text("You can bring this back with Undo for 30 days.")
         }
         .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
     }

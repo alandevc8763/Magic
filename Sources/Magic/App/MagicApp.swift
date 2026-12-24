@@ -2,6 +2,14 @@ import GitCore
 import SwiftUI
 
 @main
+enum Main {
+    static func main() {
+        // Git and ssh start this program to ask a question.
+        AskPassServer.answerIfAsked()
+        MagicApp.main()
+    }
+}
+
 struct MagicApp: App {
     init() {
         Preferences.applyGitPath()

@@ -69,7 +69,7 @@ extension GitRepository {
     ///   user, not the remote-tracking branch, as a fetch in the background can have moved that to commits nobody has seen.
     ///   Without it git rejects the push if the remote branch has other commits.
     public func push(_ branch: String, to target: PushTarget, setUpstream: Bool, tags: Bool, replacing: ObjectID? = nil) async throws {
-        try await git.run(["push"] + (replacing.map { ["--force-with-lease=refs/heads/\(target.branch):\($0)"] } ?? []) + (setUpstream ? ["--set-upstream"] : []) + (tags ? ["--tags"] : [])
+        try await remoteGit().run(["push"] + (replacing.map { ["--force-with-lease=refs/heads/\(target.branch):\($0)"] } ?? []) + (setUpstream ? ["--set-upstream"] : []) + (tags ? ["--tags"] : [])
             + ["--", target.remote, "refs/heads/\(branch):refs/heads/\(target.branch)"])
     }
 }

@@ -37,6 +37,11 @@ final class RepoStore: ObservableObject {
     /// New commits and branches brought by fetching, which have not been pulled or closed yet.
     @Published var remoteNews: [RemoteBranchChange] = []
 
+    @Published var fetchProblem: FetchProblem?
+    /// The last fetch which has reached all remotes, since the window was opened.
+    @Published private(set) var lastFetch: Date?
+    let signIn = SignIn()
+
     @Published private(set) var rows: [HistoryRow] = []
     /// Lets the table notice a change without comparing the rows.
     @Published private(set) var rowsVersion = 0
@@ -69,6 +74,9 @@ final class RepoStore: ObservableObject {
     @Published var amend = false { didSet { if amend != oldValue { amendChanged() } } }
 
     @Published private(set) var busy: String?
+    /// The running command can be cancelled without leaving anything half done.
+    @Published private(set) var canCancel = false
+    private var command: Task<Void, Never>?
     @Published var error: String?
     @Published var confirmation: Confirmation?
     @Published var prompt: NamePrompt?
@@ -79,6 +87,7 @@ final class RepoStore: ObservableObject {
     @Published var rebasePlan: RebasePlan?
     @Published var pluginOutput: PluginOutput?
     @Published var isFindingFile = false
+    @Published var isUndoing = false
     /// Opens another repository, set by the window.
     var openRepository: (@MainActor (String) -> Void)?
     /// Where to return to from a file.
@@ -96,6 +105,7 @@ final class RepoStore: ObservableObject {
     private(set) var historyLimit = Preferences.historyLimit
     private var fetchTask: Task<Void, Never>?
     private var backgroundFetch: Task<Void, Never>?
+    private var failedFetches = 0
     private var topologyTask: Task<Void, Never>?
     private var amendedMessage: String?
     private var draftKey: String { "draft:" + repo.root.path }
@@ -106,6 +116,7 @@ final class RepoStore: ObservableObject {
         watcher = FileWatcher(directories: [repo.root, repo.gitDirectory, repo.commonDirectory]) { [weak self] in
             Task { @MainActor in self?.refresh() }
         }
+        signIn.onRefuse = { [weak self] in self?.cancel() }
         // Not after the first refresh: git status can take seconds in a big working tree.
         reloadHistory()
         refresh()
@@ -268,7 +279,7 @@ final class RepoStore: ObservableObject {
         }
         commitDiffTask = Task {
             do {
-                let diff = try await repo.diff(of: file, in: details.id)
+                let diff = try await repo.diff(of: file, in: details.id, ignoringSpace: Preferences.ignoresSpace)
                 if !Task.isCancelled { commitDiff = diff }
             } catch {
                 if !Task.isCancelled { self.error = error.localizedDescription }
@@ -306,12 +317,25 @@ final class RepoStore: ObservableObject {
         }
         workingDiffTask = Task {
             do {
-                let diff = try await repo.diff(of: file, staged: staged)
+                let diff = try await repo.diff(of: file, staged: staged, ignoringSpace: Preferences.ignoresSpace)
                 if !Task.isCancelled, diff != workingDiff { workingDiff = diff }
             } catch {
                 // The file can be gone already, the refresh triggered by its removal is going to deselect it.
                 if !Task.isCancelled { workingDiff = nil }
             }
+        }
+    }
+
+    /// After the way diffs are made has changed.
+    func reloadDiffs() {
+        loadCommitDiff()
+        loadWorkingDiff()
+    }
+
+    func undo(_ point: RestorePoint) {
+        perform(L("Undo")) { repo in
+            let message = try await repo.undo(point)
+            await MainActor.run { if let message, self.message.isEmpty { self.message = message } }
         }
     }
 
@@ -329,8 +353,8 @@ final class RepoStore: ObservableObject {
         // All of a new file is the file itself, which can go to the Trash.
         if file.kind == .untracked, lines.isSuperset(of: diff.changedLines) { discard([file]); return }
         let count = lines.intersection(diff.changedLines).count
-        confirmation = Confirmation(title: L("Discard these lines?"), message: file.path + "\n" + L("Changed lines which are lost for good: \(count)"), button: L("Discard")) { [self] in
-            perform(L("Discard Changes")) { try await $0.discard(patch) }
+        confirmation = Confirmation(title: L("Discard these lines?"), message: file.path + "\n" + L("Changed lines: \(count)") + "\n" + L("You can bring this back with Undo for 30 days."), button: L("Discard")) { [self] in
+            perform(L("Discard Changes")) { try await $0.discard(patch, in: file) }
         }
     }
 
@@ -339,8 +363,9 @@ final class RepoStore: ObservableObject {
     func discard(_ files: [FileChange]) {
         let untracked = files.filter { $0.kind == .untracked }.count
         var text = files.count == 1 ? files[0].path : L("\(files.count) files")
-        if untracked < files.count { text += "\n" + L("Unstaged changes of tracked files are lost for good.") }
+        if untracked < files.count { text += "\n" + L("Unstaged changes of tracked files are taken away.") }
         if untracked > 0 { text += "\n" + L("Untracked files are moved to the Trash.") }
+        text += "\n" + L("You can bring this back with Undo for 30 days.")
         confirmation = Confirmation(title: L("Discard changes?"), message: text, button: L("Discard")) { [self] in
             perform(L("Discard Changes")) { try await $0.discard(files) }
         }
@@ -377,32 +402,65 @@ final class RepoStore: ObservableObject {
     // MARK: Commands
 
     /// Runs one modifying command at a time; the message of git is shown if it fails.
-    /// - Parameter usesRemote: Waits for a fetch in the background, as both would lock the same remote branches.
-    func perform(_ title: String, usesRemote: Bool = false, _ action: @escaping @Sendable (GitRepository) async throws -> Void,
+    /// - Parameter usesRemote: Stops a fetch in the background, as both would lock the same remote branches, and can be cancelled.
+    /// - Parameter cancellable: Defaults to `usesRemote`.
+    func perform(_ title: String, usesRemote: Bool = false, cancellable: Bool? = nil, _ action: @escaping @Sendable (GitRepository) async throws -> Void,
                  then: (@MainActor () -> Void)? = nil) {
         guard busy == nil else { return }
         busy = title
+        canCancel = cancellable ?? usesRemote
         Self.runningCommands += 1
-        Task {
-            if usesRemote { await backgroundFetch?.value }
+        command = Task {
+            if usesRemote {
+                backgroundFetch?.cancel()
+                await backgroundFetch?.value
+            }
             do {
-                try await action(repo)
+                try Task.checkCancellation()
+                try await action(repo.adding(signIn.environment()))
                 then?()
             } catch {
-                self.error = L("\(title) failed") + "\n\n" + error.localizedDescription
+                // Git can also fail because of being cancelled.
+                if !Task.isCancelled { self.error = L("\(title) failed") + "\n\n" + error.localizedDescription }
             }
+            signIn.finish()
             busy = nil
+            canCancel = false
+            command = nil
             Self.runningCommands -= 1
             refresh()
             loadTopology()
         }
     }
 
+    func cancel() {
+        guard canCancel else { return }
+        // Once is enough, and the button disappears.
+        canCancel = false
+        command?.cancel()
+    }
+
     func fetch() {
         perform(L("Fetch"), usesRemote: true) { repo in
-            let changes = try await repo.fetch()
-            await MainActor.run { self.report(changes) }
+            let result = try await repo.fetch()
+            await MainActor.run { self.finishFetch(result, inBackground: false) }
+            if let failure = result.failure { throw failure }
         }
+    }
+
+    private func finishFetch(_ result: FetchResult, inBackground: Bool) {
+        report(result.changes)
+        guard let failure = result.failure else {
+            failedFetches = 0
+            lastFetch = Date()
+            if fetchProblem != nil { fetchProblem = nil }
+            return
+        }
+        guard inBackground, !(failure is CancellationError) else { return }
+        failedFetches += 1
+        let needsSignIn = (failure as? GitError)?.needsSignIn ?? false
+        // Being offline for a moment is not worth a message, a second failure is. Told once, until a fetch succeeds.
+        if failedFetches == (needsSignIn ? 1 : 2) { fetchProblem = FetchProblem(message: failure.localizedDescription, needsSignIn: needsSignIn) }
     }
 
     func pull(_ mode: Preferences.PullMode) {
@@ -412,8 +470,8 @@ final class RepoStore: ObservableObject {
     func fetchInBackground() {
         guard backgroundFetch == nil else { return }
         backgroundFetch = Task {
-            // Being offline is not worth an alert every few minutes.
-            if let changes = try? await repo.fetch(asking: false) { report(changes) }
+            do { finishFetch(try await repo.fetch(asking: false), inBackground: true) }
+            catch { finishFetch(FetchResult(failure: error), inBackground: true) }
             backgroundFetch = nil
             refresh()
         }
@@ -473,8 +531,8 @@ final class RepoStore: ObservableObject {
         }
     }
 
-    func confirm(_ title: String, _ message: String, button: String, _ action: @escaping @Sendable (GitRepository) async throws -> Void) {
-        confirmation = Confirmation(title: title, message: message, button: button) { [self] in perform(button, action) }
+    func confirm(_ title: String, _ message: String, button: String, usesRemote: Bool = false, _ action: @escaping @Sendable (GitRepository) async throws -> Void) {
+        confirmation = Confirmation(title: title, message: message, button: button) { [self] in perform(button, usesRemote: usesRemote, action) }
     }
 
     func openFile(_ target: FileTarget) {
@@ -497,7 +555,7 @@ final class RepoStore: ObservableObject {
     func run(_ plugin: Plugin, commit: ObjectID? = nil, files: [String] = []) {
         let input = Plugin.Input(branch: status.branch, commit: commit, files: files)
         let start = { @MainActor [self] in
-            perform(plugin.manifest.name) { repo in
+            perform(plugin.manifest.name, cancellable: true) { repo in
                 let text = try await plugin.run(in: repo.root, input: input)
                 await MainActor.run { self.pluginOutput = PluginOutput(title: plugin.manifest.name, text: text) }
             }

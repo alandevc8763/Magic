@@ -54,7 +54,7 @@ struct AddTopologySheet: View {
         let target = worktreePath, createsBranch = createsBranch
         dismiss()
         switch kind {
-        case .submodule: store.perform(L("Add Submodule")) { try await $0.addSubmodule(url: first, path: path) }
+        case .submodule: store.perform(L("Add Submodule"), usesRemote: true) { try await $0.addSubmodule(url: first, path: path) }
         case .worktree: store.perform(L("Create Worktree")) { try await $0.addWorktree(at: target, branch: first, createsBranch: createsBranch) }
         }
     }

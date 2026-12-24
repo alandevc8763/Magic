@@ -11,6 +11,7 @@ struct CloneView: View {
     @State private var progress = ""
     @State private var error: String?
     @State private var task: Task<Void, Never>?
+    @StateObject private var signIn = SignIn()
     let onFinish: @MainActor (String) -> Void
 
     private var destination: String { (parent as NSString).appendingPathComponent(name) }
@@ -43,6 +44,7 @@ struct CloneView: View {
             }
         }
         .formStyle(.grouped).frame(width: 540).fixedSize(horizontal: false, vertical: true)
+        .signInSheet(signIn)
         .onDisappear { task?.cancel() }
     }
 
@@ -60,15 +62,19 @@ struct CloneView: View {
         options.destination = destination
         options.depth = isShallow ? 1 : 0
         error = nil
+        signIn.onRefuse = { task?.cancel() }
         progress = L("Connecting…")
         task = Task { [options] in
             do {
-                try await GitGlobal.clone(options) { line in Task { @MainActor in progress = line } }
+                try await GitGlobal.clone(options, environment: signIn.environment()) { line in Task { @MainActor in progress = line } }
                 task = nil
+                signIn.finish()
                 onFinish(options.destination)
             } catch {
+                let isCancelled = Task.isCancelled
                 task = nil
-                if !(error is CancellationError) { self.error = error.localizedDescription }
+                signIn.finish()
+                if !isCancelled { self.error = error.localizedDescription }
             }
         }
     }

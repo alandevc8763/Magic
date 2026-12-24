@@ -108,6 +108,8 @@ public struct FileChange: Sendable, Hashable, Identifiable {
     public let path: String
     public let originalPath: String?
     public let kind: ChangeKind
+    /// Which side of a conflict does not have the file.
+    public var isDeletedByUs = false, isDeletedByThem = false
     public var id: String { path }
 
     public init(path: String, originalPath: String? = nil, kind: ChangeKind) {

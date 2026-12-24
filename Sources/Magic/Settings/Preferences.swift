@@ -8,6 +8,7 @@ enum Preferences {
         static let historyLimit = "historyLimit", pullMode = "pullMode", fetchMinutes = "fetchMinutes"
         static let diffFontSize = "diffFontSize", gitPath = "gitPath", enabledPlugins = "enabledPlugins"
         static let updatesAutomatically = "updatesAutomatically", terminalApp = "terminalApp"
+        static let splitsDiff = "splitsDiff", ignoresSpace = "ignoresSpace"
     }
     static let defaultHistoryLimit = 100_000
     static let defaultDiffFontSize = 12.0
@@ -21,6 +22,8 @@ enum Preferences {
     static var diffFontSize: Double { store.object(forKey: Key.diffFontSize) as? Double ?? defaultDiffFontSize }
 
     static var updatesAutomatically: Bool { store.object(forKey: Key.updatesAutomatically) as? Bool ?? true }
+
+    static var ignoresSpace: Bool { store.bool(forKey: Key.ignoresSpace) }
 
     static var terminalApp: String { store.string(forKey: Key.terminalApp) ?? TerminalApp.defaultID }
 

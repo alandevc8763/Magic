@@ -24,13 +24,16 @@ extension GitRepository {
     }
 
     public func removeRemote(_ name: String) async throws { try await git.run(["remote", "remove", "--", name]) }
-    public func fetch(_ remote: String) async throws { try await git.run(["fetch", "--", remote]) }
+    public func fetch(_ remote: String) async throws { try await remoteGit().run(["fetch", "--", remote]) }
 
-    public func deleteTag(_ name: String) async throws { try await git.run(["tag", "--delete", "--", name]) }
+    public func deleteTag(_ name: String) async throws {
+        let ref = "refs/tags/" + name
+        try await undoable(.deleteTag, name, deleting: ref, object: try await git.text(["rev-parse", ref])) { try await git.run(["tag", "--delete", "--", name]) }
+    }
     public func pushTag(_ name: String, to remote: String) async throws {
-        try await git.run(["push", "--", remote, "refs/tags/" + name])
+        try await remoteGit().run(["push", "--", remote, "refs/tags/" + name])
     }
     public func deleteTag(_ name: String, from remote: String) async throws {
-        try await git.run(["push", "--delete", "--", remote, "refs/tags/" + name])
+        try await remoteGit().run(["push", "--delete", "--", remote, "refs/tags/" + name])
     }
 }

@@ -3,11 +3,16 @@ import GitCore
 
 // Checks the core against real repositories. "CoreTests bench <repo>" measures loading a history instead.
 
+// Git starts this program again to ask a question.
+AskPassServer.answerIfAsked()
+
 var failures = 0, passed = 0
 // A lost process or continuation shall fail the run instead of blocking it.
 alarm(60)
 // Git refuses to clone submodules from local directories by default.
 setenv("GIT_ALLOW_PROTOCOL", "file", 1)
+// Never the keychain of whoever runs the tests.
+setenv("GIT_CONFIG_COUNT", "1", 1); setenv("GIT_CONFIG_KEY_0", "credential.helper", 1); setenv("GIT_CONFIG_VALUE_0", "", 1)
 
 @MainActor func check(_ condition: Bool, _ name: String, line: Int = #line) {
     if condition { passed += 1 } else { failures += 1; print("FAIL line \(line): \(name)") }
@@ -326,7 +331,7 @@ func write(_ text: String, _ url: URL) throws { try Data(text.utf8).write(to: ur
     try await git.run(["branch", "mine", "main"])
     try await git.run(["branch", "--set-upstream-to=origin/old", "mine"])
     try await git.run(["tag", "local-tag"])
-    var changes = try await repo.fetch(asking: false)
+    var changes = try await repo.fetch(asking: false).changes
     equal(changes, [], "nothing new")
 
     // Somebody else pushes two commits and a branch, and deletes another one.
@@ -336,32 +341,33 @@ func write(_ text: String, _ url: URL) throws { try Data(text.utf8).write(to: ur
     try await commit("3", in: other)
     try await there.run(["push", "--quiet", "origin", "main", "main:topic/新"])
     try await there.run(["push", "--quiet", "origin", "--delete", "old"])
-    changes = try await repo.fetch(asking: false)
+    changes = try await repo.fetch(asking: false).changes
     equal(changes.map { "\($0.name) \($0.newCommits) \($0.isNewBranch)" }, ["origin/main 2 false", "origin/topic/新 0 true"], "new commits and a new branch")
     let names = try await repo.refs().map(\.fullName).sorted()
     equal(names, ["refs/heads/main", "refs/heads/mine", "refs/remotes/origin/main", "refs/remotes/origin/topic/新", "refs/tags/local-tag"],
           "only the remote branch is forgotten")
     let status = try await repo.status()
     equal([status.behind, status.unstaged.count, status.staged.count], [2, 0, 0], "nothing is merged")
-    changes = try await repo.fetch()
+    changes = try await repo.fetch().changes
     equal(changes, [], "reported once")
 
     // Going back to an older commit brings nothing new.
     try await there.run(["push", "--quiet", "--force", "origin", "HEAD~1:main"])
-    changes = try await repo.fetch()
+    changes = try await repo.fetch().changes
     equal(changes, [], "a branch set back has no new commits")
 
     // One remote which cannot be reached.
     try await git.run(["remote", "add", "gone", temporary.appendingPathComponent("missing.git").path])
-    do { try await repo.fetch(asking: false); check(false, "missing remote") } catch { check(true, "missing remote") }
+    let missing = try await repo.fetch(asking: false)
+    check(missing.failure is GitError && missing.changes.isEmpty, "missing remote")
     try await there.run(["push", "--quiet", "origin", "main"])
-    changes = try await repo.fetch(asking: false)
+    changes = try await repo.fetch(asking: false).changes
     equal(changes.map { "\($0.name) \($0.newCommits)" }, ["origin/main 1"], "the other remote is still reported")
     try await git.run(["remote", "remove", "gone"])
 
     // All branches of a remote are new the first time.
     try await git.run(["remote", "add", "second", server.path])
-    changes = try await repo.fetch()
+    changes = try await repo.fetch().changes
     equal(changes, [], "a remote fetched for the first time is not reported")
     try await git.run(["remote", "remove", "second"])
 
@@ -370,6 +376,573 @@ func write(_ text: String, _ url: URL) throws { try Data(text.utf8).write(to: ur
     try await repo.fetch()
     let tags = try await git.text(["tag"])
     equal(tags, "local-tag", "local tags are not pruned")
+}
+
+/// Answers questions, and remembers them.
+actor Answers {
+    private(set) var prompts: [AskPassPrompt] = []
+    private let answer: @Sendable (AskPassPrompt) async -> String?
+    init(_ answer: @escaping @Sendable (AskPassPrompt) async -> String?) { self.answer = answer }
+    func reply(_ prompt: AskPassPrompt) async -> String? { prompts.append(prompt); return await answer(prompt) }
+}
+
+@MainActor func asking() async throws {
+    func kind(_ text: String, _ hint: String = "") -> AskPassPrompt.Kind { AskPassPrompt(text, hint: hint).kind }
+    equal(kind("Username for 'https://git.example.com': "), .username(server: "https://git.example.com"), "user name")
+    equal(kind("Password for 'https://mei%40example.com@git.example.com': "), .password(server: "https://git.example.com", user: "mei@example.com"), "password")
+    equal(kind("Password for 'https://git.example.com/a@b': "), .password(server: "https://git.example.com/a@b", user: nil), "an @ in the path")
+    equal(kind("Enter passphrase for key '/Users/o'neil/id': "), .passphrase(key: "/Users/o'neil/id"), "passphrase")
+    equal(kind("git@example.com's password: "), .serverPassword(account: "git@example.com"), "password of ssh")
+    equal(kind("The authenticity of host 'x' can't be established.\nAre you sure you want to continue connecting (yes/no/[fingerprint])? "), .unknownServer, "unknown server")
+    equal([kind("Allow?", "confirm"), kind("Touch", "none"), kind("Code: ")], [.confirmation, .notice, .other], "others")
+
+    let answers = Answers { if case .username = $0.kind { return "美 mei" } else { return "p'\"w\\ 密碼" } }
+    let server = try AskPassServer { await answers.reply($0) }
+    let (_, git, url) = try await makeRepository("ask 詢問")
+    let runner = GitRunner(directory: url, environment: server.environment)
+    let filled = String(decoding: try await runner.run(["credential", "fill"], input: Data("protocol=https\nhost=git.example.com\n\n".utf8)), as: UTF8.self)
+    check(filled.contains("username=美 mei\n") && filled.contains("password=p'\"w\\ 密碼\n"), "answers reach git: \(filled)")
+    equal(await answers.prompts.count, 2, "two questions")
+
+    // ssh asks in the same way.
+    let key = url.appendingPathComponent("key").path
+    try await GitRunner(directory: url, executable: "/usr/bin/ssh-keygen").run(["-q", "-t", "ed25519", "-N", "p'\"w\\ 密碼", "-f", key])
+    let publicKey = try await GitRunner(directory: url, executable: "/usr/bin/ssh-keygen", environment: server.environment).run(["-y", "-f", key])
+    check(String(decoding: publicKey, as: UTF8.self).hasPrefix("ssh-ed25519 "), "passphrase of a key")
+
+    let refusing = try AskPassServer { _ in nil }
+    do {
+        try await GitRunner(directory: url, environment: refusing.environment).run(["credential", "fill"], input: Data("protocol=https\nhost=x\n\n".utf8))
+        check(false, "refused")
+    } catch let error as GitError { check(error.needsSignIn, "refused: \(error.message)") }
+
+    // Cancelling the command withdraws the question.
+    let withdrawn = Locked2(false), asked = Locked2(false)
+    let waiting = try AskPassServer { _ in
+        asked.value = true
+        do { try await Task.sleep(nanoseconds: 20_000_000_000) } catch { withdrawn.value = true }
+        return nil
+    }
+    let command = Task { try await GitRunner(directory: url, environment: waiting.environment).run(["credential", "fill"], input: Data("protocol=https\nhost=x\n\n".utf8)) }
+    await until { asked.value }
+    command.cancel()
+    _ = await command.result
+    await until { withdrawn.value }
+    check(asked.value && withdrawn.value, "question is withdrawn")
+    _ = git
+}
+
+final class Locked2<T>: @unchecked Sendable {
+    private let lock = NSLock(); private var stored: T
+    init(_ value: T) { stored = value }
+    var value: T { get { lock.withLock { stored } } set { lock.withLock { stored = newValue } } }
+}
+@MainActor func until(_ condition: @escaping @Sendable () -> Bool) async {
+    let end = Date().addingTimeInterval(10)
+    while !condition(), Date() < end { try? await Task.sleep(nanoseconds: 20_000_000) }
+}
+
+@MainActor func hanging() async throws {
+    let (repo, git, url) = try await makeRepository("hang 卡住")
+    try write("1", url.appendingPathComponent("1"))
+    try await repo.stage([FileChange(path: "1", kind: .untracked)])
+    try await repo.commit(message: "1", amend: false)
+    // A server which never answers. git starts the script as it starts ssh; the script has a child of its own.
+    let pidFile = url.appendingPathComponent(".git/pid").path
+    let script = url.appendingPathComponent(".git/hang.sh")
+    try write("#!/bin/bash\nsleep 45 &\necho $! > '\(pidFile)'\nwait\n", script)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+    try await git.run(["config", "core.sshCommand", "'\(script.path)'"])
+    try await git.run(["config", "ssh.variant", "simple"])
+    try await git.run(["config", "protocol.ssh.allow", "always"])
+    try await git.run(["remote", "add", "origin", "ssh://git@example.invalid/x.git"])
+    func child() -> Int32? { (try? String(contentsOfFile: pidFile, encoding: .utf8)).flatMap { Int32($0.trimmingCharacters(in: .whitespacesAndNewlines)) } }
+    let hung = repo.adding(["GIT_ALLOW_PROTOCOL": "file:ssh"])
+    for name in ["fetch", "push", "pull"] {
+        try? FileManager.default.removeItem(atPath: pidFile)
+        let task = Task {
+            switch name {
+            case "fetch": if let failure = try await hung.fetch().failure { throw failure }
+            case "push": try await hung.push("main", to: PushTarget(remote: "origin", branch: "main"), setUpstream: false, tags: false)
+            default:
+                try await git.run(["config", "branch.main.remote", "origin"]); try await git.run(["config", "branch.main.merge", "refs/heads/main"])
+                try await hung.pull(.fastForward)
+            }
+        }
+        await until { FileManager.default.fileExists(atPath: pidFile) && ((try? String(contentsOfFile: pidFile, encoding: .utf8)) ?? "").hasSuffix("\n") }
+        let pid = child() ?? 0
+        let start = Date()
+        task.cancel()
+        if case .failure(let error) = await task.result { check(error is CancellationError, "\(name) cancelled: \(error)") } else { check(false, "\(name) cancelled") }
+        check(Date().timeIntervalSince(start) < 2, "\(name) ends at once")
+        await until { kill(pid, 0) != 0 }
+        check(pid > 0 && kill(pid, 0) != 0, "\(name) leaves no process behind")
+    }
+    try await repo.createTag("free", at: try await repo.status().head!)
+
+    // Nobody cancels a command in the background.
+    let start = Date()
+    do {
+        try await GitRunner(directory: url, executable: script.path).run([], silenceLimit: 0.5)
+        check(false, "silent command")
+    } catch let error as GitError { check(error.message.contains("did not answer") && Date().timeIntervalSince(start) < 3, "silent command: \(error.message)") }
+    let talking = url.appendingPathComponent(".git/talk.sh")
+    try write("#!/bin/bash\nfor i in 1 2 3 4 5 6; do echo $i >&2; sleep 0.25; done\necho done\n", talking)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: talking.path)
+    let output = try await GitRunner(directory: url, executable: talking.path).run([], silenceLimit: 1)
+    equal(String(decoding: output, as: UTF8.self), "done\n", "a slow command with progress is not stopped")
+}
+
+@MainActor func deletedConflicts() async throws {
+    let (repo, git, url) = try await makeRepository("deleted 刪除")
+    let names = ["a [1].txt", "b.txt"]
+    for name in names { try write("base\n", url.appendingPathComponent(name)) }
+    try await git.run(["add", "."]); try await git.run(["commit", "--quiet", "-m", "base"])
+    try await git.run(["switch", "--quiet", "--create", "other"])
+    try write("theirs\n", url.appendingPathComponent(names[0]))
+    try await git.run(["rm", "--quiet", names[1]])
+    try await git.run(["add", "."]); try await git.run(["commit", "--quiet", "-m", "other"])
+    try await git.run(["switch", "--quiet", "main"])
+    try await git.run(["--literal-pathspecs", "rm", "--quiet", names[0]])
+    try write("ours\n", url.appendingPathComponent(names[1]))
+    try await git.run(["add", "."]); try await git.run(["commit", "--quiet", "-m", "main"])
+    for useOurs in [true, false] {
+        do { try await repo.merge("other"); check(false, "conflict") } catch {}
+        let conflicts = try await repo.status().conflicts.sorted { $0.path < $1.path }
+        equal(conflicts.map { [$0.isDeletedByUs, $0.isDeletedByThem] }, [[true, false], [false, true]], "who has deleted the file")
+        for file in conflicts { try await repo.resolve(file, useOurs: useOurs) }
+        equal(try await repo.status().conflicts, [], "resolved")
+        let left = names.filter { FileManager.default.fileExists(atPath: url.appendingPathComponent($0).path) }
+        equal(left, [names[useOurs ? 1 : 0]], "only the file of the chosen side is left")
+        equal(try String(contentsOf: url.appendingPathComponent(left[0]), encoding: .utf8), useOurs ? "ours\n" : "theirs\n", "content of the chosen side")
+        try await repo.abort(.merge)
+    }
+}
+
+/// A command which is cancelled while it holds a lock has to give it back first.
+@MainActor func cancellingWithLock() async throws {
+    let (_, git, url) = try await makeRepository("cancel lock")
+    let linked = temporary.appendingPathComponent("cancel-linked")
+    try await git.run(["commit", "--quiet", "--allow-empty", "-m", "1"])
+    try await git.run(["worktree", "add", "--quiet", "-b", "linked", linked.path])
+    let lock = url.appendingPathComponent(".git/test.lock").path, done = url.appendingPathComponent(".git/done").path
+    for folder in [url, linked] {
+        let command = "!touch '\(lock)'; sleep 0.4; rm '\(lock)'; sleep 20; touch '\(done)'"
+        let task = Task { try await GitRunner(directory: folder).run(["-c", "alias.hold=" + command, "hold"]) }
+        for _ in 0..<200 where !FileManager.default.fileExists(atPath: lock) { try await Task.sleep(nanoseconds: 10_000_000) }
+        check(FileManager.default.fileExists(atPath: lock), "the lock is held")
+        let start = Date()
+        task.cancel()
+        _ = await task.result
+        check(!FileManager.default.fileExists(atPath: lock), "no lock is left")
+        check(!FileManager.default.fileExists(atPath: done), "the command was ended")
+        check(Date().timeIntervalSince(start) < 4, "ended soon")
+    }
+}
+
+@MainActor func undoingResets() async throws {
+    let (repo, git, url) = try await makeRepository("undo 復原")
+    func put(_ name: String, _ text: String) throws {
+        let file = url.appendingPathComponent(name)
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try write(text, file)
+    }
+    func read(_ name: String) -> String? { try? String(contentsOf: url.appendingPathComponent(name), encoding: .utf8) }
+    /// Everything which must be the same again.
+    func state() async throws -> String {
+        let head = try await git.text(["rev-parse", "--quiet", "--verify", "HEAD"], acceptedExitCodes: [0, 1])
+        let branch = try await git.text(["symbolic-ref", "--quiet", "HEAD"], acceptedExitCodes: [0, 1])
+        let status = String(decoding: try await git.run(["status", "--porcelain=v2", "-z", "--untracked-files=all"]), as: UTF8.self)
+        let diff = head.isEmpty ? "" : try await git.text(["diff", "--no-color", "HEAD"])
+        return [head, branch, status, diff].joined(separator: "\n")
+    }
+    func latest() async throws -> RestorePoint {
+        guard let point = try await repo.restorePoints().first else { throw CocoaError(.fileNoSuchFile) }
+        return point
+    }
+    /// Undoes, undoes that, and undoes it again.
+    func roundTrip(_ name: String, _ before: String, line: Int = #line) async throws {
+        let after = try await state()
+        try await repo.undo(try await latest())
+        equal(try await state(), before, "\(name) undone", line: line)
+        check(try await latest().isUndo, "\(name): undoing can be undone", line: line)
+        try await repo.undo(try await latest())
+        equal(try await state(), after, "\(name) done again", line: line)
+        try await repo.undo(try await latest())
+        equal(try await state(), before, "\(name) undone again", line: line)
+        try await repo.forget(try await repo.restorePoints())
+    }
+
+    // The first commit.
+    try put("a.txt", "one\n"); try put("d/b [1].txt", "b\n"); try put("gone.txt", "gone\n")
+    try await repo.stage(try await repo.status().unstaged)
+    var before = try await state()
+    try await repo.commit(message: "first\n\nbody", amend: false)
+    equal(try await repo.previewUndo(try await latest()).leaving, 1, "first commit leaves")
+    equal(try await repo.undo(try await latest()), "first\n\nbody", "message to use again")
+    equal(try await state(), before, "first commit undone")
+    try await repo.undo(try await latest())
+    try await repo.forget(try await repo.restorePoints())
+    for name in ["second", "third"] {
+        try put("a.txt", name + "\n"); try put(name + ".txt", name)
+        try await repo.stage(try await repo.status().unstaged)
+        try await repo.commit(message: name, amend: false)
+    }
+    try await repo.forget(try await repo.restorePoints())
+    equal(try await repo.restorePoints(), [], "forgotten")
+
+    // Staged, unstaged, deleted, removed from the index only, and untracked, all at once.
+    func dirty() async throws {
+        try put("a.txt", "staged\n"); try await git.run(["add", "a.txt"]); try put("a.txt", "unstaged 更\n")
+        try FileManager.default.removeItem(at: url.appendingPathComponent("gone.txt"))
+        try await git.run(["--literal-pathspecs", "rm", "--quiet", "--cached", "d/b [1].txt"]); try put("d/b [1].txt", "only here\n")
+        try put("new.txt", "new\n"); try await git.run(["add", "new.txt"])
+        try put("untracked 新.txt", "untracked\n")
+    }
+    let first = ObjectID(try await git.text(["rev-list", "--max-parents=0", "HEAD"]))!
+    for mode in ResetMode.allCases {
+        try await dirty()
+        before = try await state()
+        try await repo.reset("main", to: first, mode: mode)
+        let preview = try await repo.previewUndo(try await latest())
+        check(preview.head?.hasSuffix(" third") == true && preview.leaving == 0, "preview of \(mode): \(preview)")
+        equal(try await latest().replacesFiles, mode == .hard, "\(mode) replaces files")
+        try await roundTrip("reset \(mode)", before)
+        try await git.run(["reset", "--quiet", "--hard"]); try await git.run(["clean", "--quiet", "--force", "-d"])
+    }
+
+    // An untracked file in the way, of the reset and of undoing it.
+    let third = try await repo.status().head!
+    try await repo.reset("main", to: first, mode: .hard)
+    try put("third.txt", "mine, untracked\n")
+    let precious = try await state()
+    try await repo.reset("main", to: third, mode: .hard)
+    equal(read("third.txt"), "third", "git replaces it")
+    try await repo.undo(try await latest())
+    equal(read("third.txt"), "mine, untracked\n", "untracked file is back")
+    _ = precious
+    try await repo.undo(try await repo.restorePoints().first { !$0.isUndo }!)
+    equal(read("third.txt"), "third", "undoing the first reset replaces it as well")
+    try await repo.undo(try await latest())
+    equal(read("third.txt"), "mine, untracked\n", "and it was saved again")
+    try await git.run(["reset", "--quiet", "--hard", "\(third)"])
+    try await git.run(["clean", "--quiet", "--force", "-d"])
+    try await repo.forget(try await repo.restorePoints())
+}
+
+@MainActor func undoingDiscards() async throws {
+    let (repo, git, url) = try await makeRepository("undo discards")
+    func put(_ name: String, _ text: String) throws {
+        let file = url.appendingPathComponent(name)
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try write(text, file)
+    }
+    func read(_ name: String) -> String? { try? String(contentsOf: url.appendingPathComponent(name), encoding: .utf8) }
+    /// Everything which must be the same again.
+    func state() async throws -> String {
+        let head = try await git.text(["rev-parse", "--quiet", "--verify", "HEAD"], acceptedExitCodes: [0, 1])
+        let branch = try await git.text(["symbolic-ref", "--quiet", "HEAD"], acceptedExitCodes: [0, 1])
+        let status = String(decoding: try await git.run(["status", "--porcelain=v2", "-z", "--untracked-files=all"]), as: UTF8.self)
+        let diff = head.isEmpty ? "" : try await git.text(["diff", "--no-color", "HEAD"])
+        return [head, branch, status, diff].joined(separator: "\n")
+    }
+    func latest() async throws -> RestorePoint {
+        guard let point = try await repo.restorePoints().first else { throw CocoaError(.fileNoSuchFile) }
+        return point
+    }
+    /// Undoes, undoes that, and undoes it again.
+    func roundTrip(_ name: String, _ before: String, line: Int = #line) async throws {
+        let after = try await state()
+        try await repo.undo(try await latest())
+        equal(try await state(), before, "\(name) undone", line: line)
+        check(try await latest().isUndo, "\(name): undoing can be undone", line: line)
+        try await repo.undo(try await latest())
+        equal(try await state(), after, "\(name) done again", line: line)
+        try await repo.undo(try await latest())
+        equal(try await state(), before, "\(name) undone again", line: line)
+        try await repo.forget(try await repo.restorePoints())
+    }
+
+    for name in ["first", "second", "third"] {
+        try put("a.txt", name + "\n"); try put(name + ".txt", name)
+        if name == "first" { try put("d/b [1].txt", "b\n"); try put("gone.txt", "gone\n") }
+        try await git.run(["add", "."]); try await git.run(["commit", "--quiet", "-m", name])
+    }
+    // Staged, unstaged, deleted, removed from the index only, and untracked, all at once.
+    func dirty() async throws {
+        try put("a.txt", "staged\n"); try await git.run(["add", "a.txt"]); try put("a.txt", "unstaged 更\n")
+        try FileManager.default.removeItem(at: url.appendingPathComponent("gone.txt"))
+        try await git.run(["--literal-pathspecs", "rm", "--quiet", "--cached", "d/b [1].txt"]); try put("d/b [1].txt", "only here\n")
+        try put("new.txt", "new\n"); try await git.run(["add", "new.txt"])
+        try put("untracked 新.txt", "untracked\n")
+    }
+    var before = ""
+    // Discarding restores only the files discarded.
+    try await dirty()
+    try put("other.txt", "x"); try await git.run(["add", "other.txt"]); try put("other.txt", "y")
+    before = try await state()
+    let discarded = try await repo.status().unstaged.filter { ["a.txt", "gone.txt", "untracked 新.txt", "d/b [1].txt"].contains($0.path) }
+    equal(discarded.count, 4, "files to discard")
+    try await repo.discard(discarded)
+    equal([read("a.txt"), read("gone.txt"), read("untracked 新.txt"), read("d/b [1].txt")], ["staged\n", "gone\n", nil, nil], "discarded")
+    equal(try await latest().fileCount, 4, "four files")
+    try await roundTrip("discard", before)
+    try await repo.discard(discarded)
+    try put("other.txt", "z")
+    try await repo.undo(try await latest())
+    equal([read("a.txt"), read("other.txt")], ["unstaged 更\n", "z"], "other files are left alone")
+    // A part of a file.
+    let file = try await repo.status().unstaged.first { $0.path == "a.txt" }!
+    let part = try await repo.diff(of: file, staged: false)
+    before = try await state()
+    try await repo.discard(part.patch(selecting: part.changedLines, reverse: true)!, in: file)
+    equal(read("a.txt"), "staged\n", "lines discarded")
+    try await roundTrip("discard lines", before)
+    try await git.run(["reset", "--quiet", "--hard"]); try await git.run(["clean", "--quiet", "--force", "-d"])
+}
+
+@MainActor func undoingCommits() async throws {
+    let (repo, git, url) = try await makeRepository("undo commits")
+    func put(_ name: String, _ text: String) throws {
+        let file = url.appendingPathComponent(name)
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try write(text, file)
+    }
+    func read(_ name: String) -> String? { try? String(contentsOf: url.appendingPathComponent(name), encoding: .utf8) }
+    /// Everything which must be the same again.
+    func state() async throws -> String {
+        let head = try await git.text(["rev-parse", "--quiet", "--verify", "HEAD"], acceptedExitCodes: [0, 1])
+        let branch = try await git.text(["symbolic-ref", "--quiet", "HEAD"], acceptedExitCodes: [0, 1])
+        let status = String(decoding: try await git.run(["status", "--porcelain=v2", "-z", "--untracked-files=all"]), as: UTF8.self)
+        let diff = head.isEmpty ? "" : try await git.text(["diff", "--no-color", "HEAD"])
+        return [head, branch, status, diff].joined(separator: "\n")
+    }
+    func latest() async throws -> RestorePoint {
+        guard let point = try await repo.restorePoints().first else { throw CocoaError(.fileNoSuchFile) }
+        return point
+    }
+    /// Undoes, undoes that, and undoes it again.
+    func roundTrip(_ name: String, _ before: String, line: Int = #line) async throws {
+        let after = try await state()
+        try await repo.undo(try await latest())
+        equal(try await state(), before, "\(name) undone", line: line)
+        check(try await latest().isUndo, "\(name): undoing can be undone", line: line)
+        try await repo.undo(try await latest())
+        equal(try await state(), after, "\(name) done again", line: line)
+        try await repo.undo(try await latest())
+        equal(try await state(), before, "\(name) undone again", line: line)
+        try await repo.forget(try await repo.restorePoints())
+    }
+
+    for name in ["first", "second", "third"] {
+        try put("a.txt", name + "\n"); try put(name + ".txt", name)
+        if name == "first" { try put("d/b [1].txt", "b\n"); try put("gone.txt", "gone\n") }
+        try await git.run(["add", "."]); try await git.run(["commit", "--quiet", "-m", name])
+    }
+    let third = try await repo.status().head!
+    var before = ""
+    // Commands which create commits, with an uncommitted change elsewhere.
+    try await git.run(["switch", "--quiet", "--create", "topic", "HEAD~1"])
+    try put("topic.txt", "topic\n"); try await git.run(["add", "."]); try await git.run(["commit", "--quiet", "-m", "topic"])
+    let topic = try await repo.status().head!
+    try put("gone.txt", "uncommitted\n")
+    before = try await state()
+    try await repo.merge("main"); try await roundTrip("merge", before)
+    try await repo.cherryPick(third); try await roundTrip("cherry-pick", before)
+    try await repo.revert(topic); try await roundTrip("revert", before)
+    try await repo.commit(message: "amended", amend: true); try await roundTrip("amend", before)
+    try await git.run(["restore", "gone.txt"])
+    before = try await state()
+    try await repo.rebase(onto: "main"); try await roundTrip("rebase", before)
+    var steps = try await repo.rebaseSteps(from: topic)
+    steps[0].message = "reworded"
+    try await repo.rebase(steps, from: topic); try await roundTrip("interactive rebase", before)
+
+    // Nothing happened, nothing to undo.
+    try await repo.merge("topic")
+    do { try await repo.merge("missing"); check(false, "missing branch") } catch {}
+    equal(try await repo.restorePoints(), [], "no change is not listed")
+
+    // Undoing a rebase which has stopped has to wait, afterwards it works.
+    try put("a.txt", "conflict\n"); try await git.run(["commit", "--quiet", "-am", "conflict"])
+    before = try await state()
+    do { try await repo.rebase(onto: "main"); check(false, "conflict") } catch {}
+    do { try await repo.undo(try await latest()); check(false, "in progress") } catch { check(error is UndoError, "in progress") }
+    try await repo.resolve(try await repo.status().conflicts[0], useOurs: false)
+    try await repo.resume(.rebase)
+    try await roundTrip("rebase with a conflict", before)
+
+    // On another branch it would move the wrong one.
+    try put("x", "x"); try await git.run(["add", "x"]); try await repo.commit(message: "x", amend: false)
+    try await git.run(["switch", "--quiet", "main"])
+    before = try await state()
+    do { try await repo.undo(try await latest()); check(false, "other branch") } catch { check(error is UndoError, "other branch") }
+    equal(try await state(), before, "nothing changed")
+    try await repo.forget(try await repo.restorePoints())
+}
+
+@MainActor func undoingDeletions() async throws {
+    let (repo, git, url) = try await makeRepository("undo refs")
+    func put(_ name: String, _ text: String) throws {
+        let file = url.appendingPathComponent(name)
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try write(text, file)
+    }
+    func read(_ name: String) -> String? { try? String(contentsOf: url.appendingPathComponent(name), encoding: .utf8) }
+    /// Everything which must be the same again.
+    func state() async throws -> String {
+        let head = try await git.text(["rev-parse", "--quiet", "--verify", "HEAD"], acceptedExitCodes: [0, 1])
+        let branch = try await git.text(["symbolic-ref", "--quiet", "HEAD"], acceptedExitCodes: [0, 1])
+        let status = String(decoding: try await git.run(["status", "--porcelain=v2", "-z", "--untracked-files=all"]), as: UTF8.self)
+        let diff = head.isEmpty ? "" : try await git.text(["diff", "--no-color", "HEAD"])
+        return [head, branch, status, diff].joined(separator: "\n")
+    }
+    func latest() async throws -> RestorePoint {
+        guard let point = try await repo.restorePoints().first else { throw CocoaError(.fileNoSuchFile) }
+        return point
+    }
+    /// Undoes, undoes that, and undoes it again.
+    func roundTrip(_ name: String, _ before: String, line: Int = #line) async throws {
+        let after = try await state()
+        try await repo.undo(try await latest())
+        equal(try await state(), before, "\(name) undone", line: line)
+        check(try await latest().isUndo, "\(name): undoing can be undone", line: line)
+        try await repo.undo(try await latest())
+        equal(try await state(), after, "\(name) done again", line: line)
+        try await repo.undo(try await latest())
+        equal(try await state(), before, "\(name) undone again", line: line)
+        try await repo.forget(try await repo.restorePoints())
+    }
+
+    for name in ["first", "second", "third"] {
+        try put("a.txt", name + "\n"); try put(name + ".txt", name)
+        if name == "first" { try put("d/b [1].txt", "b\n"); try put("gone.txt", "gone\n") }
+        try await git.run(["add", "."]); try await git.run(["commit", "--quiet", "-m", name])
+    }
+    // Deleted refs.
+    let head = try await git.text(["rev-parse", "HEAD"])
+    try await git.run(["branch", "--track", "merged", "main"])
+    try await repo.deleteBranch("merged")
+    try await repo.undo(try await latest())
+    equal(try await git.text(["for-each-ref", "--format=%(objectname) %(upstream:short)", "refs/heads/merged"]), head + " main", "branch and its upstream")
+    try await git.run(["tag", "-a", "-m", "annotated", "v 1".replacingOccurrences(of: " ", with: "")])
+    let tag = try await git.text(["rev-parse", "refs/tags/v1"])
+    try await repo.deleteTag("v1")
+    try await repo.undo(try await latest())
+    equal(try await git.text(["rev-parse", "refs/tags/v1"]), tag, "annotated tag")
+    try put("a.txt", "stashed\n"); try await repo.stashPush(message: "a 'stash' 更")
+    let stash = try await repo.stashes()[0]
+    try await repo.stashDrop(stash)
+    try await git.run(["gc", "--quiet", "--prune=now"])
+    try await repo.undo(try await latest())
+    equal(try await repo.stashes().map(\.target), [stash.target], "stash")
+    equal(try await repo.stashes()[0].message, stash.message, "message of the stash")
+    equal(try await repo.restorePoints(), [], "nothing left to undo")
+
+    // Linked worktrees have their own list, and survive gc in another one.
+    let linked = temporary.appendingPathComponent("undo-linked")
+    try await git.run(["worktree", "add", "--quiet", "-b", "linked", linked.path])
+    let other = try await GitRepository.open(linked)
+    try write("precious\n", linked.appendingPathComponent("a.txt"))
+    try await other.discard(try await other.status().unstaged)
+    equal(try await repo.restorePoints(), [], "separate lists")
+    try await git.run(["gc", "--quiet", "--prune=now"])
+    try await other.undo(try await other.restorePoints()[0])
+    equal(try String(contentsOf: linked.appendingPathComponent("a.txt"), encoding: .utf8), "precious\n", "undone in a worktree")
+
+    // If the state cannot be saved, nothing is discarded.
+    try put("a.txt", "keep me\n")
+    try await git.run(["config", "filter.broken.clean", "false"]); try await git.run(["config", "filter.broken.required", "true"])
+    try write("a.txt filter=broken\n", url.appendingPathComponent(".git/info/attributes"))
+    do { try await repo.discard([FileChange(path: "a.txt", kind: .modified)]); check(false, "not saved") } catch { check(error is UndoError, "not saved: \(error)") }
+    equal(read("a.txt"), "keep me\n", "not discarded")
+    try FileManager.default.removeItem(at: url.appendingPathComponent(".git/info/attributes"))
+
+    // The list does not grow forever.
+    try put("a.txt", "1\n"); try await repo.discard([FileChange(path: "a.txt", kind: .modified)])
+    let commit = try await git.text(["rev-parse", "refs/magic/undo/\(try await latest().id)/state"])
+    let now = Int(Date().timeIntervalSince1970 * 1000)
+    let copies = (1...60).map { "create refs/magic/undo/\(now - $0 * 1000)-aaaa/state \(commit)" } + ["create refs/magic/undo/\(now - 40 * 86_400_000)-bbbb/state \(commit)"]
+    try await git.run(["update-ref", "--stdin"], input: Data((copies.joined(separator: "\n") + "\n").utf8))
+    try put("a.txt", "2\n")
+    let start = Date()
+    try await repo.discard([FileChange(path: "a.txt", kind: .modified)])
+    if ProcessInfo.processInfo.environment["TIMES"] != nil { print("discard with backup: \(Int(Date().timeIntervalSince(start) * 1000)) ms") }
+    equal(try await repo.restorePoints().count, 50, "fifty are kept")
+    try await git.run(["update-ref", "--stdin"], input: Data((try await repo.restorePoints().map { "delete refs/magic/undo/\($0.id)/state" }.joined(separator: "\n") + "\n" + copies.last! + "\n").utf8))
+    try put("a.txt", "3\n"); try await repo.discard([FileChange(path: "a.txt", kind: .modified)])
+    equal(try await repo.restorePoints().count, 1, "older than a month")
+}
+
+@MainActor func diffLayout() async throws {
+    func parts(_ a: String, _ b: String) -> [String] {
+        let changes = LineChanges.between(a, b)
+        func cut(_ text: String, _ ranges: [Range<Int>]) -> [String] { ranges.map { (text as NSString).substring(with: NSRange($0)) } }
+        return cut(a, changes.old) + ["|"] + cut(b, changes.new)
+    }
+    equal(parts("let a = foo(1, 2)", "let a = bar(1, 3)"), ["foo", "2", "|", "bar", "3"], "words")
+    equal(parts("今天天氣很好😀 ok", "今天天氣不好😀 ok"), ["很", "|", "不"], "Chinese, and offsets in UTF-16")
+    equal(parts("😀 aa bb", "😀 aa cc"), ["bb", "|", "cc"], "after an emoji")
+    equal(parts("completely different", "nothing in common here"), ["|"], "too different")
+    equal(parts("same", "same"), ["|"], "same")
+    equal(parts("    x = 1", "  x = 1"), ["    ", "|", "  "], "indentation")
+
+    let text = "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,5 +1,5 @@\n a\n-b\n-c\n+B\n d\n+e\n-z\n\\ No newline at end of file\n+z2\n\\ No newline at end of file\n"
+    let pairs = FileDiff(Data(text.utf8)).hunks[0].pairs
+    equal(pairs, [LinePair(old: 0, new: 0), LinePair(old: 1, new: 3), LinePair(old: 2, new: nil), LinePair(old: 4, new: 4), LinePair(old: nil, new: 5),
+                  LinePair(old: 6, new: 8), LinePair(old: 7, new: 9)], "side by side")
+
+    let (repo, git, url) = try await makeRepository("layout 圖片")
+    let png = Data([0x89, 0x50, 0x4E, 0x47, 0, 1, 2, 3]), png2 = Data([0x89, 0x50, 0x4E, 0x47, 0, 9, 9])
+    try write("a\nb  c\n", url.appendingPathComponent("s.txt")); try png.write(to: url.appendingPathComponent("p 圖.png"))
+    try await git.run(["add", "."]); try await git.run(["commit", "--quiet", "-m", "1"])
+    let root = try await repo.status().head!
+    try write("  a\nb c\nnew\n", url.appendingPathComponent("s.txt")); try png2.write(to: url.appendingPathComponent("p 圖.png"))
+    let file = FileChange(path: "s.txt", kind: .modified), picture = FileChange(path: "p 圖.png", kind: .modified)
+    equal(try await repo.diff(of: file, staged: false).changedLines.count, 5, "with white space")
+    let quiet = try await repo.diff(of: file, staged: false, ignoringSpace: true)
+    equal(quiet.changedLines.count, 1, "without white space")
+    check(quiet.patch(selecting: quiet.changedLines, reverse: false) == nil, "no patch from it")
+    equal(try await repo.diff(of: picture, staged: false).images, FileImages(old: png, new: png2), "unstaged picture")
+    try await repo.stage([picture])
+    try Data([0, 1]).write(to: url.appendingPathComponent("p 圖.png"))
+    equal(try await repo.diff(of: picture, staged: true).images, FileImages(old: png, new: png2), "staged picture")
+    try await git.run(["commit", "--quiet", "-m", "2"])
+    let head = try await repo.status().head!
+    equal(try await repo.diff(of: picture, in: head).images, FileImages(old: png, new: png2), "committed picture")
+    equal(try await repo.diff(of: FileChange(path: "p 圖.png", kind: .added), in: root).images, FileImages(old: nil, new: png), "first commit")
+    try png.write(to: url.appendingPathComponent("n.png"))
+    equal(try await repo.diff(of: FileChange(path: "n.png", kind: .untracked), staged: false).images, FileImages(old: nil, new: png), "untracked picture")
+}
+
+@MainActor func pulling() async throws {
+    let (repo, git, url) = try await makeRepository("pull 拉取")
+    func commit(_ name: String, _ git: GitRunner) async throws {
+        try write(name, git.directory.appendingPathComponent(name))
+        try await git.run(["add", "."])
+        try await git.run(["-c", "user.name=Mei", "-c", "user.email=mei@example.com", "commit", "--quiet", "-m", name])
+    }
+    do { try await repo.pull(.merge); check(false, "no upstream") } catch let error as GitError { check(!error.message.isEmpty, "no upstream is explained") }
+    try await commit("1", git)
+    let server = temporary.appendingPathComponent("pull-server.git"), other = temporary.appendingPathComponent("pull-other")
+    try await git.run(["clone", "--quiet", "--bare", url.path, server.path])
+    try await git.run(["remote", "add", "origin", server.path])
+    try await git.run(["push", "--quiet", "--set-upstream", "origin", "main"])
+    try await git.run(["clone", "--quiet", server.path, other.path])
+    let there = GitRunner(directory: other)
+    func subjects() async throws -> [String] { try await git.text(["log", "--no-merges", "--topo-order", "--format=%s"]).split(separator: "\n").map(String.init).sorted() }
+    func merges() async throws -> String { try await git.text(["rev-list", "--count", "--merges", "HEAD"]) }
+
+    try await commit("2", there); try await there.run(["push", "--quiet"])
+    try await repo.pull(.fastForward)
+    equal(try await subjects(), ["1", "2"], "fast-forward")
+    try await commit("mine", git); try await commit("3", there); try await there.run(["push", "--quiet"])
+    do { try await repo.pull(.fastForward); check(false, "diverged") } catch { check(error is GitError, "diverged branches are refused") }
+    try await repo.pull(.rebase)
+    equal(try await subjects() + [try await merges()], ["1", "2", "3", "mine", "0"], "rebase")
+    try await commit("4", there); try await there.run(["push", "--quiet"])
+    try await repo.pull(.merge)
+    equal(try await subjects() + [try await merges()], ["1", "2", "3", "4", "mine", "1"], "merge")
 }
 
 @MainActor func pushing() async throws {
@@ -586,7 +1159,7 @@ func write(_ text: String, _ url: URL) throws { try Data(text.utf8).write(to: ur
                 if line.kind == .context || (line.kind == .added && !discarded) || (line.kind == .removed && discarded) { expected.append(line.text) }
             }
         }
-        do { try await repo.discard(patch) } catch { check(false, "discard \(name): \(error.localizedDescription)"); return }
+        do { try await repo.discard(patch, in: FileChange(path: file.lastPathComponent, kind: old == nil ? .untracked : new == nil ? .deleted : .modified)) } catch { check(false, "discard \(name): \(error.localizedDescription)"); return }
         let data = FileManager.default.fileExists(atPath: file.path) ? try Data(contentsOf: file) : Data()
         var actual = data.split(separator: 0x0A, omittingEmptySubsequences: false).map { String(data: $0, encoding: encoding)! }
         if actual.last == "" { actual.removeLast() }
@@ -797,6 +1370,16 @@ do {
         group.addTask { try await everyday() }
         group.addTask { try await ignoring() }
         group.addTask { try await fetching() }
+        group.addTask { try await asking() }
+        group.addTask { try await hanging() }
+        group.addTask { try await deletedConflicts() }
+        group.addTask { try await pulling() }
+        group.addTask { try await cancellingWithLock() }
+        group.addTask { try await undoingResets() }
+        group.addTask { try await undoingDiscards() }
+        group.addTask { try await undoingCommits() }
+        group.addTask { try await undoingDeletions() }
+        group.addTask { try await diffLayout() }
         group.addTask { try await partialStaging("modified", old: base, new: changed) }
         group.addTask { try await partialStaging("crlf", old: base.replacingOccurrences(of: "\n", with: "\r\n"),
                                                  new: changed.replacingOccurrences(of: "\n", with: "\r\n")) }

@@ -12,7 +12,7 @@ struct TopologySections: View {
             ForEach(store.submodules) { submoduleRow($0) }
             Menu("Manage Submodules") {
                 Button("Add Submodule…") { store.topologyPrompt = TwoFieldPrompt(kind: .submodule) }
-                Button("Initialize and Update All") { store.perform(L("Update Submodule")) { try await $0.updateSubmodule(nil) } }.disabled(store.submodules.isEmpty)
+                Button("Initialize and Update All") { store.perform(L("Update Submodule"), usesRemote: true) { try await $0.updateSubmodule(nil) } }.disabled(store.submodules.isEmpty)
                 Button("Sync URLs") { store.perform(L("Sync Submodules")) { try await $0.syncSubmodules() } }.disabled(store.submodules.isEmpty)
             }
             .menuStyle(.borderlessButton).foregroundStyle(.secondary).disabled(store.busy != nil)
@@ -43,7 +43,7 @@ struct TopologySections: View {
             .contextMenu {
                 Button("Open in New Tab") { store.openRepository?(path) }.disabled(module.state == .notInitialized)
                 TerminalButton(folder: path).disabled(module.state == .notInitialized)
-                Button("Initialize and Update") { store.perform(L("Update Submodule")) { try await $0.updateSubmodule(module) } }.disabled(store.busy != nil)
+                Button("Initialize and Update") { store.perform(L("Update Submodule"), usesRemote: true) { try await $0.updateSubmodule(module) } }.disabled(store.busy != nil)
                 Divider()
                 Button("Remove…") {
                     store.confirm(L("Remove the submodule “\(module.path)”?"), L("It is deleted from the working tree and the change is staged, so it takes effect with the next commit. Git refuses if it has uncommitted changes."), button: L("Remove")) {

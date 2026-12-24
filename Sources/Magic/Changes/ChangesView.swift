@@ -61,8 +61,8 @@ struct ChangesView: View {
                 Menu("Ignore on This Mac Only") { ignoreButtons(files, .local) }
             }
         } else if files.count == 1 {
-            Button("Use Current Version (Ours)") { store.perform(L("Resolve Conflict")) { try await $0.resolve(files[0], useOurs: true) } }
-            Button("Use Incoming Version (Theirs)") { store.perform(L("Resolve Conflict")) { try await $0.resolve(files[0], useOurs: false) } }
+            Button(files[0].isDeletedByUs ? "Delete the File, as in the Current Version (Ours)" : "Use Current Version (Ours)") { store.perform(L("Resolve Conflict")) { try await $0.resolve(files[0], useOurs: true) } }
+            Button(files[0].isDeletedByThem ? "Delete the File, as in the Incoming Version (Theirs)" : "Use Incoming Version (Theirs)") { store.perform(L("Resolve Conflict")) { try await $0.resolve(files[0], useOurs: false) } }
             Button("Mark as Resolved") { perform(files) }
         }
         Divider()
