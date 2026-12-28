@@ -22,24 +22,29 @@ struct AddTopologySheet: View {
     }
 
     var body: some View {
-        Form {
+        SheetLayout(title: kind == .submodule ? L("Add Submodule") : L("Create Worktree"),
+                    subtitle: kind == .submodule ? L("Another repository inside of this one.") : L("A second folder with another branch checked out."),
+                    symbol: kind == .submodule ? "shippingbox" : "folder.badge.plus") {
             if kind == .submodule {
-                TextField("Submodule URL", text: $first)
-                TextField("Path in the repository", text: $path, prompt: Text(CloneOptions.directoryName(for: first)))
-            } else {
-                Toggle("Create a new branch", isOn: $createsBranch).onChange(of: createsBranch) { first = createsBranch ? "" : branches.first ?? "" }
-                if createsBranch { TextField("New branch name", text: $first) } else {
-                    Picker("Branch", selection: $first) { ForEach(branches, id: \.self) { Text($0).tag($0) } }
+                FormField("Submodule URL") { TextField("Submodule URL", text: $first, prompt: Text(verbatim: "https://example.com/team/library.git")) }
+                FormField("Path in the repository") {
+                    TextField("Path in the repository", text: $path, prompt: Text(verbatim: first.isEmpty ? "library" : CloneOptions.directoryName(for: first)))
                 }
-                LabeledContent("Folder") { Text((worktreePath as NSString).abbreviatingWithTildeInPath).lineLimit(1).truncationMode(.middle) }
+            } else {
+                if createsBranch { FormField("New branch name") { TextField("New branch name", text: $first, prompt: Text(verbatim: "feature/search")) } } else {
+                    FormField("Branch") { Picker("Branch", selection: $first) { ForEach(branches, id: \.self) { Text($0).tag($0) } } }
+                }
+                Toggle("Create a new branch", isOn: $createsBranch).onChange(of: createsBranch) { first = createsBranch ? "" : branches.first ?? "" }
+                FormNote {
+                    Label { Text((worktreePath as NSString).abbreviatingWithTildeInPath + (first.isEmpty ? "…" : "")).lineLimit(1).truncationMode(.middle) } icon: { Image(systemName: "folder") }
+                        .help(worktreePath).accessibilityLabel(Text("Folder"))
+                }
             }
-            HStack {
-                Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Add", action: add).keyboardShortcut(.defaultAction).disabled(first.trimmingCharacters(in: .whitespaces).isEmpty)
-            }
+        } buttons: {
+            Spacer()
+            Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+            Button("Add", action: add).buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(first.trimmingCharacters(in: .whitespaces).isEmpty)
         }
-        .formStyle(.grouped).frame(width: 500).fixedSize(horizontal: false, vertical: true)
     }
 
     /// Next to the repository, as a worktree inside of it would show up as an untracked directory.

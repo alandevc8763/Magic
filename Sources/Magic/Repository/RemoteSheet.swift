@@ -19,19 +19,16 @@ struct RemoteSheet: View {
     private var newURL: String { url.trimmingCharacters(in: .whitespaces) }
 
     var body: some View {
-        Form {
-            Section(request.name == nil ? L("Add Remote") : L("Edit Remote")) {
-                TextField("Name", text: $name, prompt: Text(verbatim: "origin"))
-                TextField("Address", text: $url, prompt: Text(verbatim: "git@example.com:team/project.git"))
-            }
-            HStack {
-                Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(request.name == nil ? L("Add") : L("Save"), action: save).keyboardShortcut(.defaultAction)
-                    .disabled(newName.isEmpty || newURL.isEmpty || store.busy != nil || (request.name != nil && savedURL == nil))
-            }
+        SheetLayout(title: request.name == nil ? L("Add Remote") : L("Edit Remote"),
+                    subtitle: request.name ?? L("Its branches appear in the sidebar once it is fetched."), symbol: "cloud") {
+            FormField("Name") { TextField("Name", text: $name, prompt: Text(verbatim: store.remotes.contains("origin") ? "backup" : "origin")) }
+            FormField("Address") { TextField("Address", text: $url, prompt: Text(verbatim: "git@example.com:team/project.git")) }
+        } buttons: {
+            Spacer()
+            Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+            Button(request.name == nil ? L("Add") : L("Save"), action: save).buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                .disabled(newName.isEmpty || newURL.isEmpty || store.busy != nil || (request.name != nil && savedURL == nil))
         }
-        .formStyle(.grouped).frame(width: 500).fixedSize(horizontal: false, vertical: true)
         .task {
             guard let old = request.name else {
                 if store.remotes.isEmpty { name = "origin" }

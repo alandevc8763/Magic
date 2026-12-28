@@ -11,40 +11,69 @@ struct CloneView: View {
     @State private var progress = ""
     @State private var error: String?
     @State private var task: Task<Void, Never>?
+    @State var showsOptions = false
+    @FocusState private var isURLFocused: Bool
+    @Environment(\.dismiss) private var dismiss
     @StateObject private var signIn = SignIn()
     let onFinish: @MainActor (String) -> Void
 
     private var destination: String { (parent as NSString).appendingPathComponent(name) }
 
+    private var isReady: Bool { !options.url.trimmingCharacters(in: .whitespaces).isEmpty && !name.isEmpty && !name.contains("/") }
+
     var body: some View {
-        Form {
-            TextField("URL or path", text: $options.url).onChange(of: options.url) { _, url in
-                if !editedName { name = CloneOptions.directoryName(for: url) }
-            }
-            LabeledContent("Location") {
-                HStack {
-                    Text((parent as NSString).abbreviatingWithTildeInPath).lineLimit(1).truncationMode(.middle)
-                    Button("Choose…") { chooseParent() }
+        SheetLayout(title: L("Clone a Repository"), subtitle: L("Get a copy of a project from a server or another folder."), width: 560) {
+            VStack(alignment: .leading, spacing: 16) {
+                FormField("URL or path") {
+                    TextField("URL or path", text: $options.url, prompt: Text(verbatim: "https://example.com/team/project.git"))
+                        .focused($isURLFocused)
+                        .onChange(of: options.url) { _, url in
+                            if !editedName { name = CloneOptions.directoryName(for: url) }
+                        }
+                }
+                HStack(alignment: .bottom, spacing: 12) {
+                    FormField("Location") {
+                        Button { chooseParent() } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "folder.fill").foregroundStyle(.tint)
+                                Text((parent as NSString).abbreviatingWithTildeInPath).lineLimit(1).truncationMode(.middle)
+                                Spacer(minLength: 4)
+                                Text("Choose…").foregroundStyle(.secondary)
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+                        .help(parent)
+                    }
+                    FormField("Folder name") {
+                        TextField("Folder name", text: Binding(get: { name }, set: { editedName = $0 != name || editedName; name = $0 }), prompt: Text(verbatim: "project"))
+                    }
+                    .frame(width: 190)
+                }
+                DisclosureGroup("More options", isExpanded: $showsOptions) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        FormField("Branch") { TextField("Branch", text: $options.branch, prompt: Text("Default branch")) }
+                        Toggle("Include submodules", isOn: $options.includesSubmodules)
+                        Toggle("Latest version only, without the full history", isOn: $isShallow)
+                    }
+                    .padding(.top, 10)
                 }
             }
-            TextField("Folder name", text: Binding(get: { name }, set: { editedName = $0 != name || editedName; name = $0 }))
-            TextField("Branch", text: $options.branch, prompt: Text("Default branch"))
-            Toggle("Include submodules", isOn: $options.includesSubmodules)
-            Toggle("Latest version only, without the full history", isOn: $isShallow)
-            if let error { Text(error).foregroundStyle(.red).textSelection(.enabled) }
-            HStack {
-                if task != nil { ProgressView().controlSize(.small); Text(progress).font(.caption.monospacedDigit()).lineLimit(1) }
-                Spacer()
-                if let task {
-                    Button("Cancel") { task.cancel() }
-                } else {
-                    Button("Clone") { start() }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
-                        .disabled(options.url.trimmingCharacters(in: .whitespaces).isEmpty || name.isEmpty || name.contains("/"))
-                }
+            .disabled(task != nil)
+            if let error {
+                Label { Text(error).textSelection(.enabled).fixedSize(horizontal: false, vertical: true) } icon: { Image(systemName: "exclamationmark.triangle.fill") }
+                    .foregroundStyle(.red).font(.callout)
             }
+        } buttons: {
+            if task != nil {
+                ProgressView().controlSize(.small)
+                Text(progress).font(.callout.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            }
+            Spacer()
+            Button("Cancel", role: .cancel) { if let task { task.cancel() } else { dismiss() } }.keyboardShortcut(.cancelAction)
+            Button("Clone") { start() }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(!isReady || task != nil)
         }
-        .formStyle(.grouped).frame(width: 540).fixedSize(horizontal: false, vertical: true)
         .signInSheet(signIn)
+        .onAppear { isURLFocused = true }
         .onDisappear { task?.cancel() }
     }
 

@@ -104,6 +104,11 @@ enum UITest {
             await remoteNews(store)
             return
         }
+        if ProcessInfo.processInfo.environment["UITEST_ONLY"] == "windows" {
+            await wait("history") { store.rows.count > 50 && store.status.head != nil && store.busy == nil }
+            await windows(store)
+            return
+        }
         if ProcessInfo.processInfo.environment["UITEST_ONLY"] == "review" {
             await wait("history") { store.rows.count > 50 && store.status.head != nil && store.busy == nil }
             await review(store)
@@ -365,6 +370,11 @@ enum UITest {
         store.topologyPrompt = TwoFieldPrompt(kind: .worktree)
         await wait("worktree sheet") { mainWindow?.attachedSheet != nil }
         await capture("10-worktree")
+        store.topologyPrompt = nil
+        await wait("worktree sheet closed") { mainWindow?.attachedSheet == nil }
+        store.topologyPrompt = TwoFieldPrompt(kind: .submodule)
+        await wait("submodule sheet") { mainWindow?.attachedSheet != nil }
+        await capture("42-submodule")
         store.topologyPrompt = nil
         await wait("worktree sheet closed") { mainWindow?.attachedSheet == nil }
         let path = store.repo.root.deletingLastPathComponent().appendingPathComponent("linked").path
@@ -702,9 +712,7 @@ enum UITest {
         store.resetRequest = ResetRequest(branch: branch, commit: store.rows[1].id, subject: store.rows[1].commit.subject)
         await wait("reset sheet") { mainWindow?.attachedSheet != nil }
         try? await Task.sleep(nanoseconds: 300_000_000)
-        // Short texts are next to each other, long ones below each other.
-        let isRow = (mainWindow?.attachedSheet?.contentView?.bounds.height ?? 0) < 300
-        await click(x: isRow ? 428 : 37, fromTop: isRow ? 138 : 196)
+        await click(x: 32, fromTop: 156)
         await capture("26-reset-hard")
         let target = store.rows[1].id
         await clickMainButton()
@@ -722,9 +730,13 @@ enum UITest {
         store.pushRequest = PushRequest(branch: branch, target: PushTarget(remote: "origin", branch: "forced"))
         await wait("push sheet") { mainWindow?.attachedSheet != nil }
         // The option appears once the branches are compared.
-        func toggles() -> [NSSwitch] { views(NSSwitch.self).filter { $0.window == mainWindow?.attachedSheet } }
+        func toggles() -> [NSButton] { views(NSButton.self).filter { $0.window == mainWindow?.attachedSheet && $0.frame.height > 0 && !$0.isBordered } }
         await wait("force option") { toggles().count == 3 }
-        toggles().max { $0.convert($0.bounds, to: nil).minY > $1.convert($1.bounds, to: nil).minY }?.performClick(nil)
+// With the mouse, as performClick selects the mixed state.
+        if let toggle = toggles().max(by: { $0.convert($0.bounds, to: nil).minY > $1.convert($1.bounds, to: nil).minY }), let sheet = toggle.window {
+            let frame = toggle.convert(toggle.bounds, to: nil)
+            await click(sheet, NSPoint(x: frame.minX + 8, y: frame.midY))
+        }
         await capture("27-force-push")
         await clickMainButton()
         await wait("force pushed") { store.busy == nil && store.refs.contains { $0.name == "origin/forced" && $0.target == target } }
@@ -733,6 +745,11 @@ enum UITest {
         let path = store.repo.root.deletingLastPathComponent().appendingPathComponent("library.git").path
         store.perform("add") { try await $0.addRemote("library", url: path) }
         await wait("remote added") { store.remotes.contains("library") && store.busy == nil }
+        store.remoteRequest = RemoteRequest(name: nil)
+        await wait("sheet to add a remote") { mainWindow?.attachedSheet != nil }
+        await capture("43-add-remote")
+        store.remoteRequest = nil
+        await wait("sheet is closed again") { mainWindow?.attachedSheet == nil }
         store.remoteRequest = RemoteRequest(name: "library")
         await wait("remote sheet") { mainWindow?.attachedSheet != nil }
         await capture("28-remote")
@@ -781,6 +798,9 @@ enum UITest {
             field.currentEditor()?.insertText(parent.appendingPathComponent("library.git").path)
         }
         await capture("15-clone", clone)
+        let options = host(CloneView(parent: parent.path, showsOptions: true) { _ in }, "Clone")
+        await capture("41-clone-options", options)
+        options.close()
         if let width = clone.contentView?.bounds.width { await click(clone, NSPoint(x: width - 55, y: 40)) }
         await wait("cloned with the form", seconds: 15) { finished == parent.appendingPathComponent("library").path }
         clone.close()

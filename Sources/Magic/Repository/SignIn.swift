@@ -82,43 +82,31 @@ struct SignInSheet: View {
     @State private var secret = ""
 
     var body: some View {
-        Form {
-            Section {
-                switch request.prompt.kind {
-                case .username(let server):
-                    LabeledContent("Server") { Text(server).textSelection(.enabled) }
-                    TextField("User name", text: $name)
-                    SecureField("Password or access token", text: $secret)
-                case .password(let server, let user):
-                    LabeledContent("Server") { Text(server).textSelection(.enabled) }
-                    if let user { LabeledContent("User name") { Text(user).textSelection(.enabled) } }
-                    SecureField("Password or access token", text: $secret)
-                case .passphrase(let key):
-                    LabeledContent("SSH key") { Text((key as NSString).abbreviatingWithTildeInPath).lineLimit(1).truncationMode(.middle).help(key) }
-                    SecureField("Passphrase", text: $secret)
-                case .serverPassword(let account):
-                    LabeledContent("Account") { Text(account).textSelection(.enabled) }
-                    SecureField("Password", text: $secret)
-                case .unknownServer, .confirmation, .notice:
-                    Text(request.prompt.text).font(.callout.monospaced()).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                case .other:
-                    Text(request.prompt.text).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                    SecureField("Answer", text: $secret)
-                }
-            } header: { Text(title) } footer: { if let note { Text(note).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading) } }
-            HStack {
-                Spacer()
-                Button("Cancel", role: .cancel) { signIn.refuse() }.keyboardShortcut(.cancelAction)
-                switch request.prompt.kind {
-                case .notice: EmptyView()
-                // Return does not trust a server.
-                case .unknownServer: Button("Trust and Connect") { signIn.answer(request, "yes") }
-                case .confirmation: Button("Allow") { signIn.answer(request, "yes") }
-                default: Button("Continue") { submit() }.keyboardShortcut(.defaultAction).disabled(!isComplete)
-                }
+        SheetLayout(title: title, subtitle: subtitle, symbol: symbol) {
+            switch request.prompt.kind {
+            case .username:
+                FormField("User name") { TextField("User name", text: $name) }
+                FormField("Password or access token") { SecureField("Password or access token", text: $secret) }
+            case .password: FormField("Password or access token") { SecureField("Password or access token", text: $secret) }
+            case .passphrase: FormField("Passphrase") { SecureField("Passphrase", text: $secret) }
+            case .serverPassword: FormField("Password") { SecureField("Password", text: $secret) }
+            case .unknownServer, .confirmation, .notice: FormNote { Text(request.prompt.text).monospaced().textSelection(.enabled) }
+            case .other:
+                Text(request.prompt.text).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                SecureField("Answer", text: $secret)
+            }
+            if let note { Text(note).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+        } buttons: {
+            Spacer()
+            Button("Cancel", role: .cancel) { signIn.refuse() }.keyboardShortcut(.cancelAction)
+            switch request.prompt.kind {
+            case .notice: EmptyView()
+            // Return does not trust a server.
+            case .unknownServer: Button("Trust and Connect") { signIn.answer(request, "yes") }
+            case .confirmation: Button("Allow") { signIn.answer(request, "yes") }
+            default: Button("Continue") { submit() }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(!isComplete)
             }
         }
-        .formStyle(.grouped).frame(width: 500).fixedSize(horizontal: false, vertical: true)
         .interactiveDismissDisabled()
     }
 
@@ -129,6 +117,26 @@ struct SignInSheet: View {
 
     @MainActor private func submit() {
         if case .username = request.prompt.kind { signIn.answer(request, name, password: secret) } else { signIn.answer(request, secret) }
+    }
+
+    /// Whom the answer goes to.
+    private var subtitle: String? {
+        switch request.prompt.kind {
+        case .username(let server): return server
+        case .password(let server, let user): return user.map { "\($0) · \(server)" } ?? server
+        case .passphrase(let key): return (key as NSString).abbreviatingWithTildeInPath
+        case .serverPassword(let account): return account
+        case .unknownServer, .confirmation, .notice, .other: return nil
+        }
+    }
+
+    private var symbol: String {
+        switch request.prompt.kind {
+        case .username, .password, .serverPassword: return "person.badge.key"
+        case .passphrase: return "key"
+        case .unknownServer: return "exclamationmark.shield"
+        case .confirmation, .notice, .other: return "questionmark.bubble"
+        }
     }
 
     private var title: String {

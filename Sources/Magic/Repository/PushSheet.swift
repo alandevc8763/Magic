@@ -46,41 +46,43 @@ struct PushSheet: View {
     }
 
     var body: some View {
-        Form {
-            Section {
-                LabeledContent("Local branch") { Text(request.branch).textSelection(.enabled) }
-                Picker("Remote", selection: $remote) { ForEach(store.remotes, id: \.self) { Text($0).tag($0) } }
-                    .onChange(of: remote) { existing = upstream?.remote == remote ? upstream?.branch : request.branch }
-                LabeledContent("Address") { Text(url).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).textSelection(.enabled) }
-                Picker("Remote branch", selection: $existing) {
-                    ForEach(suggestions, id: \.self) { Text("\($0) (new)").tag(String?.some($0)) }
-                    ForEach(remoteBranches, id: \.self) { Text($0).tag(String?.some($0)) }
-                    Divider()
-                    Text("Other name…").tag(String?.none)
+        SheetLayout(title: L("Push “\(request.branch)”"), subtitle: url.isEmpty ? " " : url, symbol: "arrow.up", width: 540) {
+            HStack(alignment: .top, spacing: 12) {
+                FormField("Remote") {
+                    Picker("Remote", selection: $remote) { ForEach(store.remotes, id: \.self) { Text($0).tag($0) } }
+                        .onChange(of: remote) { existing = upstream?.remote == remote ? upstream?.branch : request.branch }
                 }
-                if existing == nil { TextField("New branch name", text: $newName) }
-            } header: { Text("Push") } footer: { summary.frame(maxWidth: .infinity, alignment: .leading) }
-            Section {
+                .frame(width: 170)
+                FormField("Remote branch") {
+                    Picker("Remote branch", selection: $existing) {
+                        ForEach(suggestions, id: \.self) { Text("\($0) (new)").tag(String?.some($0)) }
+                        ForEach(remoteBranches, id: \.self) { Text($0).tag(String?.some($0)) }
+                        Divider()
+                        Text("Other name…").tag(String?.none)
+                    }
+                }
+            }
+            if existing == nil { FormField("New branch name") { TextField("New branch name", text: $newName) } }
+            FormNote { summary }
+            VStack(alignment: .leading, spacing: 10) {
                 Toggle("Use as upstream for pull and push", isOn: target == upstream ? .constant(true) : $tracks).disabled(target == upstream)
                 Toggle("Push all tags", isOn: $pushesTags)
                 if let comparison, comparison.behind > 0 {
                     Toggle("Force push, and replace the commits on the remote", isOn: $forces)
-                    if forces { replacedCommits(comparison) }
+                    if forces { FormNote { replacedCommits(comparison) } }
                 }
             }
-            HStack {
-                Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-                // Return never forces.
-                if forces {
-                    Button("Force Push", role: .destructive, action: push).tint(.red).buttonStyle(.borderedProminent)
-                        .disabled(store.busy != nil || comparison?.remoteHead == nil)
-                } else {
-                    Button("Push", action: push).keyboardShortcut(.defaultAction).disabled(target.branch.isEmpty || store.busy != nil)
-                }
+        } buttons: {
+            Spacer()
+            Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+            // Return never forces.
+            if forces {
+                Button("Force Push", role: .destructive, action: push).tint(.red).buttonStyle(.borderedProminent)
+                    .disabled(store.busy != nil || comparison?.remoteHead == nil)
+            } else {
+                Button("Push", action: push).buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(target.branch.isEmpty || store.busy != nil)
             }
         }
-        .formStyle(.grouped).frame(width: 520).fixedSize(horizontal: false, vertical: true)
         .task(id: remote) {
             url = ""
             let address = try? await store.repo.pushURL(of: remote)
@@ -96,7 +98,7 @@ struct PushSheet: View {
     }
 
     @ViewBuilder private var summary: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        Group {
             if let comparison {
                 if comparison.isNewBranch {
                     Text("Creates a new branch on \(remote).")
@@ -114,17 +116,15 @@ struct PushSheet: View {
                 warning("“\(request.branch)” is pushed into the different branch “\(target.branch)”.")
             }
         }
-        .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.leading)
     }
 
     private func replacedCommits(_ comparison: PushComparison) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        Group {
             Label("Commits removed from \(remote)/\(target.branch): \(comparison.behind)", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
             ForEach(comparison.replaced, id: \.self) { Text($0).font(.caption.monospaced()).lineLimit(1).truncationMode(.middle) }
             if comparison.behind > comparison.replaced.count { Text(verbatim: "…").font(.caption) }
-            Text("The push is rejected if somebody has pushed anything else since the last fetch.").font(.caption).foregroundStyle(.secondary)
+            Text("The push is rejected if somebody has pushed anything else since the last fetch.").font(.caption)
         }
-        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func warning(_ text: LocalizedStringKey) -> some View {

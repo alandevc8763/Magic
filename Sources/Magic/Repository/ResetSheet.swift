@@ -19,27 +19,23 @@ struct ResetSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        Form {
-            Section {
-                LabeledContent("Branch") { Text(request.branch) }
-                LabeledContent("Reset to") { Text(verbatim: "\(request.commit.short)  \(request.subject)").lineLimit(1).truncationMode(.tail) }
-                Picker("Your changes", selection: $mode) { ForEach(ResetMode.allCases, id: \.self) { Text($0.title).tag($0) } }
-                    .pickerStyle(.radioGroup)
-            } header: { Text("Reset Branch") } footer: { notes.frame(maxWidth: .infinity, alignment: .leading) }
-            HStack {
-                Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-                // Return does not press the button when there is something to lose.
-                if losesChanges {
-                    Button("Discard and Reset", role: .destructive, action: reset).tint(.red).buttonStyle(.borderedProminent).disabled(store.busy != nil)
-                } else if isUnknown {
-                    Button("Reset Anyway", role: .destructive, action: reset).disabled(store.busy != nil)
-                } else {
-                    Button("Reset", action: reset).keyboardShortcut(.defaultAction).disabled(store.busy != nil || lost == nil)
-                }
+        SheetLayout(title: L("Reset “\(request.branch)”"), subtitle: "\(request.commit.short)  \(request.subject)", symbol: "arrow.uturn.backward", width: 540) {
+            FormField("Your changes") {
+                Picker("Your changes", selection: $mode) { ForEach(ResetMode.allCases, id: \.self) { Text($0.title).tag($0) } }.pickerStyle(.radioGroup)
+            }
+            FormNote { notes }
+        } buttons: {
+            Spacer()
+            Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+            // Return does not press the button when there is something to lose.
+            if losesChanges {
+                Button("Discard and Reset", role: .destructive, action: reset).tint(.red).buttonStyle(.borderedProminent).disabled(store.busy != nil)
+            } else if isUnknown {
+                Button("Reset Anyway", role: .destructive, action: reset).disabled(store.busy != nil)
+            } else {
+                Button("Reset", action: reset).buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(store.busy != nil || lost == nil)
             }
         }
-        .formStyle(.grouped).frame(width: 540).fixedSize(horizontal: false, vertical: true)
         .task {
             do { lost = try await store.repo.commitsLost(byResettingTo: request.commit) } catch { isUnknown = true }
         }
@@ -50,7 +46,7 @@ struct ResetSheet: View {
     private var losesChanges: Bool { mode == .hard && changes > 0 }
 
     private var notes: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        Group {
             if isUnknown {
                 Label("It could not be determined which commits leave the branch. The latest one is \(store.status.head?.short ?? ""), note it down to find them again.", systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(.orange).textSelection(.enabled)
@@ -63,7 +59,6 @@ struct ResetSheet: View {
             }
             Text("You can bring this back with Undo for 30 days.")
         }
-        .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
     }
 
     private func reset() {

@@ -10,10 +10,10 @@
 "%lld matches" = "符合 %lld 筆";
 "(no output)" = "（沒有輸出）";
 "A commit message cannot be empty." = "提交訊息不能是空的。";
+"A second folder with another branch checked out." = "另開一個資料夾，同時使用另一個分支。";
 "Abort %@?" = "要中止 %@ 嗎？";
 "Abort" = "中止";
 "Abort…" = "中止…";
-"Account" = "帳號";
 "Action" = "動作";
 "Add Remote" = "新增遠端";
 "Add Remote…" = "新增遠端…";
@@ -28,6 +28,7 @@
 "All files %@" = "所有 %@ 檔案";
 "Allow" = "允許";
 "Amend last commit" = "修改上一筆（Amend）";
+"Another repository inside of this one." = "放在這個 repo 裡的另一個 repo。";
 "Answer" = "回答";
 "Applies the next time the history is loaded." = "下次載入歷史時生效。";
 "Apply and Keep" = "套用並保留";
@@ -69,6 +70,7 @@
 "Clear the list?" = "要清除清單嗎？";
 "Clear" = "清除";
 "Click to relaunch and update." = "點一下即可重新啟動並完成更新。";
+"Clone a Repository" = "Clone 專案";
 "Clone" = "Clone";
 "Clone…" = "Clone…";
 "Close" = "關閉";
@@ -171,6 +173,7 @@
 "Force push, and replace the commits on the remote" = "強制推送，並取代遠端的提交";
 "Formerly %@" = "原名 %@";
 "General" = "一般";
+"Get a copy of a project from a server or another folder." = "從伺服器或其他資料夾取得專案的副本。";
 "Git executable" = "Git 執行檔";
 "Git for your Mac" = "Mac 上的 Git 工具";
 "Git" = "Git";
@@ -193,6 +196,7 @@
 "It disappears for everybody using this remote. The tag in this repository stays." = "使用這個遠端的所有人都會看不到它。這個 repo 裡的標籤會保留。";
 "It is deleted from the working tree and the change is staged, so it takes effect with the next commit. Git refuses if it has uncommitted changes." = "會從工作目錄刪除並暫存這項變更，提交後才會生效。有未提交變更時 git 會拒絕。";
 "It is deleted from this repository only. Remotes which have the tag keep it." = "只會從這個 repo 刪除。遠端上的同名標籤會保留。";
+"Its branches appear in the sidebar once it is fetched." = "加入後會自動擷取，分支會出現在側邊欄。";
 "Keep at least one commit." = "至少要保留一個提交。";
 "Keep, and stage them (soft)" = "保留並暫存（soft）";
 "Keep, but do not stage them (mixed)" = "保留但不暫存（mixed）";
@@ -202,7 +206,6 @@
 "Latest version only, without the full history" = "只下載最新版本，不含完整歷史";
 "Line %lld, %@: %@" = "第 %lld 行，%@：%@";
 "Load history up to" = "歷史最多載入";
-"Local branch" = "本機分支";
 "Location" = "放在";
 "Looking for a new version…" = "正在檢查新版本…";
 "Magic %@ is ready." = "Magic %@ 已準備好。";
@@ -222,6 +225,7 @@
 "Message edited" = "訊息已修改";
 "Missing" = "已不存在";
 "Modified" = "修改";
+"More options" = "更多選項";
 "Name" = "名稱";
 "New branch name" = "新分支名稱";
 "New on the remote: %@" = "遠端有新內容：%@";
@@ -270,6 +274,7 @@
 "Push Tag" = "推送標籤";
 "Push the current branch to a remote of your choice (⇧⌘P)" = "選擇遠端並推送目前分支（⇧⌘P）";
 "Push to %@" = "推送到 %@";
+"Push “%@”" = "推送「%@」";
 "Push" = "推送";
 "Push…" = "推送…";
 "Question from Git" = "Git 的詢問";
@@ -297,8 +302,8 @@
 "Repo" = "Repo";
 "Reset Anyway" = "仍要重設";
 "Reset Branch" = "重設分支";
-"Reset to" = "重設到";
 "Reset “%@” to Here…" = "將「%@」重設到這裡…";
+"Reset “%@”" = "重設「%@」";
 "Reset" = "重設";
 "Resolve Conflict" = "解決衝突";
 "Revert Commit" = "建立還原提交（Revert）";
@@ -314,7 +319,6 @@
 "Select a file to see its diff" = "選取一個檔案以查看差異";
 "Select lines to stage only those" = "選取行即可只暫存部分內容";
 "Select lines to unstage only those" = "選取行即可只取消暫存部分內容";
-"Server" = "伺服器";
 "Show all projects (⌘0)" = "顯示所有專案（⌘0）";
 "Show both versions side by side" = "並排顯示兩個版本";
 "Show Changes" = "查看變更";
@@ -330,7 +334,6 @@
 "Some of these commits are already pushed. Rewriting them requires a force push and affects everybody using this branch." = "其中有已經推送的提交。改寫後需要強制推送，會影響其他使用這個分支的人。";
 "Something Went Wrong" = "無法完成";
 "Squash, keep message" = "合併，保留訊息";
-"SSH key" = "SSH 金鑰";
 "Stage All" = "全部暫存";
 "Stage Hunk" = "暫存此區塊";
 "Stage Lines" = "暫存選取的行";
